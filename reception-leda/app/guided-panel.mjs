@@ -1,4 +1,4 @@
-import { choicesFor } from './guided-dialogue.mjs?v=20260921-kiosk-1';
+import { choicesFor } from './guided-dialogue.mjs?v=20261202-reception-1';
 
 export function createChoicePanel({ onAnswer }) {
   const panel=document.createElement('section');
@@ -19,9 +19,16 @@ export function createChoicePanel({ onAnswer }) {
     get cueHost(){return panel.hidden?null:q('.guided-cue');},
     get hasText(){return false;},
     setHeard(text,interim=false){q('.guided-heard').textContent=text?`${interim?'聞き取り中':'直前の聞き取り'}：${String(text).slice(0,100)}`:'';},
+    showUnheard(){
+      const info = choicesFor(state);
+      const example = info.options[0]?.value;
+      q('.guided-heard').textContent = example
+        ? `聞き取れませんでした。「${example}です」のようにもう一度お話しください。`
+        : '聞き取れませんでした。もう一度、ゆっくりお話しください。';
+    },
     show(value) {
       state=value;
-      const info=choicesFor(state), nextSignature=JSON.stringify([state.step,state.role,state.departmentId,state.page,info.value,Boolean(state.history?.length)]);
+      const info=choicesFor(state), nextSignature=JSON.stringify([state.step,state.role,state.departmentId,state.page,info.title,info.value,Boolean(state.history?.length)]);
       if(signature!==nextSignature){
         signature=nextSignature;q('h2').textContent=info.title;
         q('.guided-options').replaceChildren();q('.guided-navigation').replaceChildren();
@@ -36,13 +43,15 @@ export function createChoicePanel({ onAnswer }) {
       enabled=value;
       panel.hidden=!enabled || ['confirm','done','cancelled','finished'].includes(state.step) || !state.step;
       panel.querySelectorAll('button').forEach(el=>{el.disabled=!enabled;});
-      // Buttons remain available during the guide; speech waits for listening.
-      q('.guided-hint').textContent=speaking?'案内中です。音声は緑のマイクのあとにお願いします。':choicesFor(state).voiceField?'緑のマイクが出たら、ゆっくりお話しください。':'番号を話すか、ボタンを押してください。';
+      q('.guided-hint').textContent=speaking?'案内中です。音声は緑のマイクのあとにお願いします。':choicesFor(state).voiceField?'緑のマイクが出たら、ゆっくりお話しください。':'数字だけ話すか、番号のボタンを押してください。';
     },
     setCue(cue){
       panel.dataset.turn=cue.mode;
-      q('.guided-hint').textContent=cue.mode==='speaking'?'案内中です。ボタンは今すぐ選べます。音声は緑のマイクが出てからお答えください。'
-        :cue.mode==='listening'?(choicesFor(state).voiceField?'会社名・お名前は声でお伝えください。':'番号を話すか、ボタンを押してください。')
+      const info=choicesFor(state);
+      q('.guided-hint').textContent=state.nameReadingNeeded&&state.step==='visitorName'?'緑のマイクが出たら、お名前を一音ずつ区切ってお話しください。'
+        :cue.duringGuide?(info.voiceField?'案内の途中からお話しいただけます。':info.confirmation?'案内中でも、番号・「はい」・「訂正」で答えられます。':'「いち」「さん」のように、数字だけでも答えられます。')
+        :cue.mode==='speaking'?'案内中です。音声は緑のマイクが出てからお答えください。'
+        :cue.mode==='listening'?(choicesFor(state).voiceField?'会社名・お名前は声でお伝えください。':'数字だけ話すか、番号のボタンを押してください。')
         :choicesFor(state).voiceField?'会社名・お名前はマイクが必要です。マイクを許可・再接続してください。':'マイクの準備前でもボタンで選べます。';
     },
     hide(){panel.hidden=true;enabled=false;signature='';},

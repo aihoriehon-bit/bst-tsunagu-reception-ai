@@ -1,14 +1,12 @@
 import { ROLES, validVector, matchFace, clothingSignature, matchClothing } from './visitor-matching.mjs?v=20260915-group-names-1';
 import { previewName, cancelNameVoice } from './name-voice.js?v=20261021-leda-pitch-b-1';
 import { nameApprovalToken, isNameApproved, createNameAudition, shouldCallName, hasNameReading } from './name-confirmation.mjs?v=20261021-leda-pitch-b-1';
-import { NAME_RECORDINGS, normalizeNameReading } from './name-library.mjs?v=20261021-leda-pitch-b-1';
-import { bindNameAvailability } from './name-availability.mjs?v=20261021-leda-pitch-b-1';
-import { registrationName, restoreRegistrationName, validateRegistrationName } from './registration-name.mjs?v=20261021-leda-pitch-b-1';
+import { bindNameAvailability } from './name-availability.mjs?v=20261202-reception-1';
+import { committedNameReading, katakanaForEditing, registrationFromKana, registrationKanaFields, registrationKatakana, restoreRegistrationName, validateRegistrationKana, validateRegistrationName } from './registration-name.mjs?v=20261202-reception-1';
 import { detectFaces, faceQuality, FACE_DETECTION_OPTIONS, FACE_DESCRIPTOR_OPTIONS } from './face-detection.mjs?v=20260915-auto-region-1';
 
 import { cameraRegion, REGION_MODES, REGION_LABELS, createAutoRegion, frameLifetime } from './camera-region.mjs?v=20260915-auto-region-1';
 import { captureDirection, mirroredRegionLeft, createShutterSound } from './enrollment-feedback.mjs';
-import { bindReadingAutofill } from './reading-autofill.mjs?v=20261021-leda-pitch-b-1';
 import { captureProblem, faceMoved, CAPTURE_STABLE_MS, CAPTURE_TURN_MS } from './capture-guidance.mjs';
 import { createDetectionOverlay } from './detection-overlay.mjs';
 import { createGroupConfirmation, targetDescriptor, overlap } from './group-recognition.mjs';
@@ -68,19 +66,16 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     <label class="identity-consent"><input data-guide-voice type="checkbox" checked>撮影の指示を音声でも案内する</label>
     </section><section class="identity-form-column" aria-label="名前と区分の登録">
     <div class="identity-meta-grid">
-    <label>名前の登録方法<select id="identityNameMode"><option value="surname">名字だけ</option><option value="given">名前だけ</option><option value="full">名字＋名前（フルネーム）</option><option value="legacy">以前の形式・会社名</option></select></label>
+    <label>名前の登録方法<select id="identityNameMode"><option value="surname">名字だけ</option><option value="given">名前だけ</option><option value="full">名字＋名前（フルネーム）</option><option value="legacy">お名前・会社名を一欄に入力</option></select></label>
     <label>区分<select id="identityRole"><option value="employee">社員</option><option value="guest">お客様</option><option value="delivery">配達</option></select></label>
     </div>
-    <p class="identity-note field-tip">「さん」は自動で付きます。フルネームは名字と名前を分けて入力します。</p>
+    <p class="identity-note field-tip" id="identityKanaHelp" aria-live="polite">漢字・ひらがなで入力できます。確定するとカタカナになります。「さん」は自動で付きます。</p>
+    <p class="identity-note" data-editing-name hidden></p>
     <div class="identity-name-grid">
-      <div><label><span data-first-name-label>名字</span><input id="identityName" maxlength="40" autocomplete="off" aria-describedby="nameAvailability" placeholder="例：山田"></label>
-      <label><span data-first-reading-label>名字の読みがな</span><input id="identityReading" list="recordedNameReadings" maxlength="40" autocomplete="off" aria-describedby="nameAvailability readingHint" placeholder="例：やまだ"></label><div class="reading-assist"><small id="readingHint"></small><select data-reading-choice aria-label="名字・名前の読み候補" hidden></select></div></div>
-      <div data-given-fields hidden><label>名前<input id="identityGivenName" maxlength="40" autocomplete="off" aria-describedby="nameAvailability" placeholder="例：太郎"></label>
-      <label>名前の読みがな<input id="identityGivenReading" list="recordedGivenReadings" maxlength="40" autocomplete="off" aria-describedby="nameAvailability givenReadingHint" placeholder="例：たろう"></label><div class="reading-assist"><small id="givenReadingHint"></small><select data-given-choice aria-label="名前の読み候補" hidden></select></div></div>
+      <label><span data-first-name-label>名字</span><input id="identityName" maxlength="40" autocomplete="off" aria-describedby="identityKanaHelp nameAvailability" placeholder="例：ヤマダ"></label>
+      <label data-given-fields hidden>名前<input id="identityGivenName" maxlength="40" autocomplete="off" aria-describedby="identityKanaHelp nameAvailability" placeholder="例：タロウ"></label>
     </div>
-    <datalist id="recordedNameReadings"></datalist>
-    <datalist id="recordedGivenReadings"></datalist>
-    <div id="nameAvailability" class="name-availability" data-voice-type data-state="empty" role="status" aria-live="polite" aria-atomic="true"><strong data-availability-title>名字・名前の収録チェック</strong><p data-availability-detail>名前または読みがなを入力すると、自動で確認します。</p></div>
+    <div id="nameAvailability" class="name-availability" data-voice-type data-state="empty" role="status" aria-live="polite" aria-atomic="true"><strong data-availability-title>名字・名前の収録チェック</strong><p data-availability-detail>名前の読みが確定すると、録音の有無を確認できます。</p></div>
     <div class="identity-voice-options">
     <button type="button" data-test-name>名前を試聴（任意）</button>
     <label class="identity-consent"><input id="identityCallName" type="checkbox" checked>顔認証で名前を呼ぶ</label>
@@ -99,7 +94,7 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     <p class="identity-note">登録中は自動の挨拶を休止します。写真・映像は保存・送信しません。画面に映った顔と実際の人を完全に区別する機能ではありません。</p>
     <p class="identity-note">顔で本人と照合できたら、社員・お客様・配達のどの区分でも登録名で呼びます。準備できた名前はGeminiのLeda、未準備の名前とフルネームは端末の日本語音声を使用します。Ledaは最終試聴確認中のものも含むため、名前を試聴して発音をご確認ください。</p>
     <p class="identity-note">制服は胸からお腹まで写してください。色が似た服でも反応するため「配達の可能性」として扱います。判断できない場合はカメラ欄の「配達受付」を使えます。</p>
-    <p class="identity-note">同じ名前でもう一度撮影すると顔のサンプルを追加できます。普段使う距離・明るさでも追加してください。この改善確認版の変更は元ページの登録には反映されません。初回は元ページの登録を読み込みます。</p>
+    <p class="identity-note">同じ方の顔サンプルを追加するときは、登録一覧の「離れた顔を追加」を選んでから撮影します。普段使う距離・明るさでも追加してください。この改善確認版の変更は元ページの登録には反映されません。初回は元ページの登録を読み込みます。</p>
     </details></div>`;
   document.body.append(dialog);
   const q = s => dialog.querySelector(s);
@@ -144,59 +139,68 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     });
     if (instructionAudio === audio) instructionAudio = null;
   }
-  // Bound DOM work for the large bank. Audio is still loaded only when selected.
-  function refreshReadingSuggestions() {
-    for (const [input, list] of [['#identityReading', '#recordedNameReadings'], ['#identityGivenReading', '#recordedGivenReadings']]) {
-      const prefix = normalizeNameReading(q(input).value);
-      const options = document.createDocumentFragment();
-      let count = 0;
-      for (const entry of NAME_RECORDINGS) {
-        if (!entry.reading.startsWith(prefix)) continue;
-        const option = document.createElement('option'); option.value = entry.reading;
-        option.label = entry.names.slice(0, 5).join('・'); options.append(option);
-        if (++count >= 80) break;
-      }
-      q(list).replaceChildren(options);
-    }
-  }
-  q('#identityReading').addEventListener('input', refreshReadingSuggestions);
-  q('#identityGivenReading').addEventListener('input', refreshReadingSuggestions);
-  refreshReadingSuggestions();
   const message = text => { q('[data-message]').textContent = text; if (!capturing) q('[data-quality]').textContent = text; };
   const audition = createNameAudition(); let auditionId = 0;
   let editingId = null;
-  const formPerson = () => registrationName(q('#identityNameMode').value, q('#identityName').value, q('#identityReading').value, q('#identityGivenName').value, q('#identityGivenReading').value);
-  const refreshVoiceType = bindNameAvailability({ nameInput: q('#identityName'), readingInput: q('#identityReading'), additionalInputs: [q('#identityGivenName'), q('#identityGivenReading'), q('#identityNameMode')], getPerson: formPerson, panel: q('[data-voice-type]') });
+  let nameInputIssue = '';
+  const nameInputs = [q('#identityName'), q('#identityGivenName')];
+  const kanaHelp = q('#identityKanaHelp');
+  const defaultKanaHelp = kanaHelp.textContent;
+  const formFields = () => [q('#identityNameMode').value, q('#identityName').value, q('#identityGivenName').value];
+  const editedPerson = () => db.people.find(person => person.id === editingId);
+  const formPerson = () => registrationFromKana(...formFields(), editedPerson());
+  const validateForm = person => {
+    try {
+      validateRegistrationKana(...formFields());
+      validateRegistrationName(person);
+      nameInputs.forEach(normalizeKanaField);
+      for (const remember of rememberNameFields) remember();
+    } catch (error) {
+      nameInputIssue = error.message;
+      throw error;
+    }
+  };
+  function normalizeKanaField(input) {
+    const kana = registrationKatakana(input.value);
+    if (kana && input.value !== kana) input.value = kana;
+  }
+  function clearNameInputIssue() {
+    if (!nameInputIssue) return;
+    if (q('[data-message]').textContent === nameInputIssue) q('[data-message]').textContent = '';
+    if (q('[data-quality]').textContent === nameInputIssue) q('[data-quality]').textContent = '';
+    if (q('[data-capture-guide]').textContent === nameInputIssue) q('[data-capture-guide]').textContent = '正面・右・左の順に撮影します';
+    nameInputIssue = '';
+  }
+  const refreshVoiceType = bindNameAvailability({ nameInput: q('#identityName'), additionalInputs: [q('#identityGivenName')], getPerson: formPerson, panel: q('[data-voice-type]') });
   function refreshNameMode() {
+    clearNameInputIssue();
+    kanaHelp.textContent = defaultKanaHelp;
+    for (const input of nameInputs) input.removeAttribute('aria-invalid');
+    for (const remember of rememberNameFields) remember();
     const mode = q('#identityNameMode').value;
     q('[data-given-fields]').hidden = mode !== 'full';
     q('.identity-name-grid').classList.toggle('is-full', mode === 'full');
-    q('[data-first-name-label]').textContent = mode === 'given' ? '名前' : mode === 'legacy' ? 'お名前・会社名（以前の形式）' : '名字';
-    q('[data-first-reading-label]').textContent = mode === 'given' ? '名前の読みがな' : mode === 'legacy' ? '読みがな（全体）' : '名字の読みがな';
-    q('#identityName').placeholder = mode === 'given' ? '例：太郎' : mode === 'legacy' ? '例：ヤマト／以前の登録名' : '例：山田';
-    q('#identityReading').placeholder = mode === 'given' ? '例：たろう' : mode === 'legacy' ? '例：やまと' : '例：やまだ';
-    firstAutofill.refresh(); givenAutofill.refresh();
-    clearAudition(); refreshReadingSuggestions();
+    q('[data-first-name-label]').textContent = mode === 'given' ? '名前' : mode === 'legacy' ? 'お名前・会社名' : '名字';
+    q('#identityName').placeholder = mode === 'given' ? '例：タロウ' : mode === 'legacy' ? '例：ヤマト' : '例：ヤマダ';
+    clearAudition();
   }
   function editPerson(p) {
     const saved = restoreRegistrationName(p);
     editingId = p.id;
     q('#identityNameMode').value = saved.nameMode;
-    q('#identityName').value = saved.nameParts?.[0].name ?? saved.name;
-    q('#identityReading').value = saved.nameParts?.[0].reading ?? saved.reading;
-    q('#identityGivenName').value = saved.nameParts?.[1]?.name || '';
-    q('#identityGivenReading').value = saved.nameParts?.[1]?.reading || '';
+    [q('#identityName').value, q('#identityGivenName').value] = registrationKanaFields(saved);
+    q('[data-editing-name]').hidden = false;
+    q('[data-editing-name]').textContent = `編集中の登録：${p.name}`;
     q('#identityRole').value = p.role; q('#identityCallName').checked = shouldCallName(p);
-    firstAutofill.adopt(); givenAutofill.adopt();
     refreshNameMode();
   }
   q('#identityNameMode').addEventListener('change', refreshNameMode);
   q('[data-new-name]').addEventListener('click', () => {
     editingId = null;
-    for (const id of ['#identityName', '#identityReading', '#identityGivenName', '#identityGivenReading']) q(id).value = '';
+    for (const id of ['#identityName', '#identityGivenName']) q(id).value = '';
+    q('[data-editing-name]').hidden = true;
     q('#identityNameMode').value = 'surname'; q('#identityConsent').checked = false; q('#identityCallName').checked = true;
-    firstAutofill.adopt(); givenAutofill.adopt();
-    refreshNameMode(); message('新しい方の名字・名前を入力してください。'); q('#identityName').focus();
+    refreshNameMode(); message('新しい方の名前を入力してください。'); q('#identityName').focus();
   });
   function refreshApproval() {
     q('#identityCallName').disabled = capturing;
@@ -204,22 +208,128 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
   function clearAudition() {
     auditionId++; cancelNameVoice(); audition.clear();
     q('[data-test-name]').disabled = capturing;
-    q('[data-name-state]').textContent = '名前・読みがなを保存すると、顔認証後に名前を呼びます。試聴は任意です。';
+    q('[data-name-state]').textContent = '顔認証後に登録した名前で呼びかけます。試聴は任意です。';
     refreshApproval();
     refreshVoiceType();
   }
   function approvalForForm() {
     return audition.canApprove(formPerson()) ? nameApprovalToken(formPerson()) : '';
   }
-  const firstAutofill = bindReadingAutofill({ name: q('#identityName'), reading: q('#identityReading'), hint: q('#readingHint'), choice: q('[data-reading-choice]'), category: () => q('#identityNameMode').value === 'given' ? 'given' : 'surname', onChange() { clearAudition(); refreshReadingSuggestions(); } });
-  const givenAutofill = bindReadingAutofill({ name: q('#identityGivenName'), reading: q('#identityGivenReading'), hint: q('#givenReadingHint'), choice: q('[data-given-choice]'), category: () => 'given', onChange() { clearAudition(); refreshReadingSuggestions(); } });
-  q('#identityReading').addEventListener('input', clearAudition);
-  q('#identityGivenName').addEventListener('input', clearAudition);
-  q('#identityGivenReading').addEventListener('input', clearAudition);
-  q('#identityName').addEventListener('input', () => {
-    const p = db.people.find(p => editingId ? p.id === editingId : p.name === formPerson().name);
-    q('#identityCallName').checked = p ? shouldCallName(p) : true;
-    clearAudition();
+  const rememberNameFields = nameInputs.map(input => {
+    let composing = false;
+    let accepted = '';
+    let start = 0;
+    let end = 0;
+    function remember() {
+      accepted = input.value;
+      start = input.selectionStart;
+      end = input.selectionEnd;
+    }
+    let before = null;
+    let preedit = '';
+    let previousStage = '';
+    function selection() {
+      return {
+        prefix: input.value.slice(0, input.selectionStart),
+        suffix: input.value.slice(input.selectionEnd),
+      };
+    }
+    function commit(range = null, typed = '') {
+      const raw = input.value;
+      let kana = katakanaForEditing(raw);
+      let left = katakanaForEditing(raw.slice(0, input.selectionStart)).length;
+      let right = katakanaForEditing(raw.slice(0, input.selectionEnd)).length;
+      if (/[\p{Script=Han}々]/u.test(raw)) {
+        const mode = q('#identityNameMode').value;
+        const category = input === nameInputs[1] || mode === 'given' ? 'given' : 'surname';
+        let reading = '';
+        if (range && raw.startsWith(range.prefix) && raw.endsWith(range.suffix)
+            && raw.length >= range.prefix.length + range.suffix.length) {
+          const fragment = raw.slice(range.prefix.length, raw.length - range.suffix.length);
+          const replacement = committedNameReading(fragment, category, typed);
+          if (replacement) {
+            const combined = katakanaForEditing(range.prefix + replacement + range.suffix);
+            if (!/[^ァ-ヶー・ ]/u.test(combined)) {
+              reading = combined;
+              left = right = katakanaForEditing(range.prefix + replacement).length;
+            }
+          }
+        }
+        if (!reading) {
+          reading = committedNameReading(raw, category);
+          left = right = reading.length;
+        }
+        if (!reading || reading.length > input.maxLength) {
+          kanaHelp.textContent = reading ? '読みは40文字以内で入力してください。'
+            : `「${raw}」の読みを確認できません。ひらがなで入力してください。`;
+          input.setAttribute('aria-invalid', 'true');
+          clearNameInputIssue();
+          clearAudition();
+          return;
+        }
+        kana = reading;
+        kanaHelp.textContent = `「${raw}」の読みは「${kana}」です。違う場合はひらがなで直してください。`;
+      } else if (/[^ァ-ヶー・ ]/u.test(kana)) {
+        input.value = accepted;
+        input.setSelectionRange(start, end);
+        kanaHelp.textContent = '名前は漢字・ひらがな・カタカナで入力してください。';
+        clearNameInputIssue();
+        clearAudition();
+        return;
+      } else if (accepted !== kana) {
+        kanaHelp.textContent = defaultKanaHelp;
+      }
+      input.removeAttribute('aria-invalid');
+      if (raw !== kana) {
+        input.value = kana;
+        input.setSelectionRange(left, right);
+      }
+      remember();
+      clearNameInputIssue();
+      clearAudition();
+    }
+    input.addEventListener('beforeinput', event => {
+      if (composing || event.isComposing) return;
+      before = selection();
+      if (input.value === accepted) remember();
+    });
+    input.addEventListener('compositionstart', () => {
+      before = selection();
+      preedit = previousStage = '';
+      composing = true;
+    });
+    input.addEventListener('compositionupdate', event => {
+      const stage = event.data || '';
+      const kana = registrationKatakana(stage);
+      if (kana) preedit = kana;
+      else if (/[a-z]/i.test(stage) || (previousStage && /\p{Script=Han}/u.test(previousStage)
+          && stage.startsWith(previousStage) && stage !== previousStage)) preedit = '';
+      previousStage = stage;
+    });
+    input.addEventListener('compositionend', () => {
+      composing = false;
+      commit(before, preedit);
+      before = null;
+    });
+    input.addEventListener('input', event => {
+      if (composing || event.isComposing) return;
+      if (event.inputType === 'insertText' && /\p{Script=Han}/u.test(input.value)) {
+        // Direct text entry can arrive a character at a time. Wait for Enter or blur.
+        clearNameInputIssue();
+        clearAudition();
+      } else {
+        commit(before);
+      }
+      before = null;
+    });
+    input.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && !composing && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        commit();
+      }
+    });
+    input.addEventListener('change', () => { if (!composing) commit(); });
+    return remember;
   });
   const setBusy = value => {
     capturing = value;
@@ -250,35 +360,36 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
   });
   q('[data-back-camera]').addEventListener('click', () => { q('.enrollment-stage').scrollIntoView({ block: 'start', behavior: 'smooth' }); q('[data-face]').focus({ preventScroll: true }); });
   q('[data-save-name]').addEventListener('click', async () => {
-    const p = db.people.find(p => editingId ? p.id === editingId : p.name === formPerson().name);
-    if (!p) { message('一覧の「名前・読みがな」を押すか、先に顔を登録してください。'); return; }
+    const p = editedPerson();
+    if (!p) { message('一覧の「名前設定」を選ぶか、先に顔を登録してください。'); return; }
     setBusy(true);
     try {
       const nameAudioApproval = approvalForForm();
       const person = formPerson(), nameCallingEnabled = q('#identityCallName').checked;
-      validateRegistrationName(person);
+      validateForm(person);
       if (db.people.some(x => x.id !== p.id && x.name === person.name)) throw new Error('同じ名前の別の登録があります。一覧を確認してください。');
-      if (nameCallingEnabled && !hasNameReading(person)) throw new Error('名前を呼ぶには、ひらがなで読みがなを入力してください。');
+      if (nameCallingEnabled && !hasNameReading(person)) throw new Error('呼んでほしい名前をカタカナで確認してください。');
       if (!dialog.open) return;
       save({ ...db, people: db.people.map(x => x.id === p.id ? { ...x, ...person, nameParts: person.nameParts, nameAudioApproval, nameCallingEnabled } : x) });
       editingId = p.id;
+      q('[data-editing-name]').textContent = `編集中の登録：${person.name}`;
       render(); message(nameCallingEnabled ? '名前呼びONで保存しました。顔認証したら名前を呼んでから挨拶します。' : '名前呼びOFFで保存しました。名前を呼ばずに挨拶します。');
     } catch (error) { message(error.message || '保存できませんでした。'); }
     finally { setBusy(false); }
   });
   q('[data-test-name]').addEventListener('click', async () => {
-    const name = formPerson().name;
-    if (!name) { message('お名前を入力してください。'); return; }
-    clearAudition(); const own = auditionId, person = formPerson();
+    const person = formPerson();
+    try { validateForm(person); } catch (error) { message(error.message); return; }
+    clearAudition(); const own = auditionId;
     q('[data-test-name]').disabled = true;
     try {
       message('名前の音声を準備しています…');
       const completed = await previewName(person);
       if (!completed || own !== auditionId || !dialog.open) return;
       audition.completed(person); refreshApproval();
-      q('[data-name-state]').textContent = '試聴が終わりました。変更した名前・読みがなは保存してください。確認チェックの操作は不要です。';
+      q('[data-name-state]').textContent = '試聴が終わりました。名前を変更した場合は保存してください。';
       message('試聴が終わりました。発音をご確認ください。');
-    } catch (error) { if (own === auditionId) message(error.message || '音声を再生できません。読みがなと通信状態をご確認ください。'); }
+    } catch (error) { if (own === auditionId) message(error.message || '音声を再生できません。名前と通信状態をご確認ください。'); }
     finally { if (own === auditionId) q('[data-test-name]').disabled = false; }
   });
   q('[data-import]').addEventListener('click', () => {
@@ -383,13 +494,17 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
   }
   async function register(uniform) {
     const person = formPerson(), name = person.name, role = q('#identityRole').value;
-    try { validateRegistrationName(person); } catch (error) { message(error.message); q('[data-capture-guide]').textContent = error.message; q('#identityName').focus(); return; }
-    if (!name) { message('お名前・会社名を入力してください。'); return; }
+    try {
+      validateForm(person);
+      if (!uniform && db.people.some(p => p.name === name && p.id !== editingId)) {
+        throw new Error('同じ名前の登録があります。同じ方の写真を追加する場合は、一覧から「離れた顔を追加」を選んでください。');
+      }
+    } catch (error) { message(error.message); q('[data-capture-guide]').textContent = error.message; q('#identityName').focus(); return; }
     if (!uniform && !q('#identityConsent').checked) { message('本人の了承を確認してチェックを入れてください。'); q('#identityConsent').focus(); return; }
     if (video.readyState < 2 || !video.videoWidth) { message('カメラを開始してから撮影してください。'); return; }
     setBusy(true); reset(); const own = epoch;
     try {
-      if (!uniform && q('#identityCallName').checked && !hasNameReading(person)) throw new Error('名前を呼ぶには、ひらがなで読みがなを入力してください。');
+      if (!uniform && q('#identityCallName').checked && !hasNameReading(person)) throw new Error('呼んでほしい名前をカタカナで確認してください。');
       // Wait for the current inference to release its shared snapshot canvas.
       while (busy) { await delay(100); if (own !== epoch) return; }
       message('登録の準備中…初回は識別モデルを読み込みます。');
@@ -451,13 +566,17 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
         await delay(180);
       }
       const key = uniform ? 'uniforms' : 'people', vectors = uniform ? 'signatures' : 'descriptors';
-      const previous = db[key].find(p => !uniform && editingId ? p.id === editingId : p.name === name);
+      const previous = uniform ? db.uniforms.find(p => p.name === name) : editedPerson();
       if (db[key].some(p => p.name === name && p.id !== previous?.id)) throw new Error('同じ名前の別の登録があります。一覧を確認してください。');
       if (!previous && db[key].length >= 100) throw new Error('登録は100件までです。不要な登録を削除してください。');
       const entry = { id: previous?.id || crypto.randomUUID(), ...person, role: uniform ? 'delivery' : role, nameCallingEnabled: !uniform && q('#identityCallName').checked, nameAudioApproval: uniform ? '' : approvalForForm(),
         [vectors]: [...(previous?.[vectors] || []), ...captured].slice(-12) };
       const next = { ...db, [key]: [...db[key].filter(p => p.id !== entry.id), entry] };
-      if (!uniform) editingId = entry.id;
+      if (!uniform) {
+        editingId = entry.id;
+        q('[data-editing-name]').hidden = false;
+        q('[data-editing-name]').textContent = `編集中の登録：${entry.name}`;
+      }
       save(next); render(); message(`${name}を${uniform ? '配達の制服' : ROLES[role]}として登録しました。${uniform ? '制服だけでは個人名は呼びません。' : entry.nameCallingEnabled ? '顔認証したら名前を呼んでから挨拶します。' : '名前呼びはOFFです。'}画面を閉じると照合を再開します。`);
       q('[data-capture-guide]').textContent = '3 / 3　登録が完了しました';
       q('[data-quality]').textContent = '撮影は完了です。画面を閉じると受付に戻ります。';
@@ -471,15 +590,14 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
       const li = document.createElement('li'), label = document.createElement('span');
       label.textContent = `${key === 'people' ? '顔' : '制服'}：${p.name}${key === 'people' ? !shouldCallName(p) ? '（名前呼びOFF）' : hasNameReading(p) ? '（名前呼びON）' : '（読みがなを入力してください）' : ''}`; li.append(label);
       if (key === 'people') {
-        const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = '名前・読みがな';
+        const edit = document.createElement('button'); edit.type = 'button'; edit.textContent = '名前設定';
         edit.addEventListener('click', () => {
           editPerson(p);
           if (isNameApproved(p)) audition.completed(p);
           q('#identityCallName').checked = shouldCallName(p);
-          refreshVoiceType(); refreshReadingSuggestions();
-          refreshApproval(); q('#identityReading').focus();
-          q('[data-name-state]').textContent = '名前・読みがなを保存すると、最初の挨拶で名前を呼びます。試聴は任意です。';
-          message(`${p.name}の名前設定を編集中です。旧形式のフルネームを変更する場合は「名字＋名前」を選び、名字と名前を別々に入力して保存してください。顔の撮り直しは不要です。`);
+          refreshVoiceType();
+          refreshApproval(); q('#identityName').focus();
+          message('呼びかけの名前を変更したら「名前設定を保存」を押してください。顔の撮り直しは不要です。');
         });
         li.append(edit);
         const distant = document.createElement('button'); distant.type = 'button'; distant.textContent = '離れた顔を追加';

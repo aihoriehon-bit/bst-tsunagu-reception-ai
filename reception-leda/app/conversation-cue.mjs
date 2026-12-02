@@ -1,9 +1,14 @@
 // Only recognition's real start event may invite the visitor to speak.
-export function conversationCue({ speaking, enabled, supported, audible, active, present, visible = true, micStatus, issue = '' }) {
+export function conversationCue({ speaking, enabled, supported, audible, active, present, visible = true, micStatus, voiceLabel = '', issue = '' }) {
   const cue = (mode, label, title, detail) => ({ mode, label, title, detail });
   if (!visible) return cue('paused', '一時停止', '聞き取りを止めています', '画面に戻ると受付を再開します。');
   if (issue) return cue('error', '確認してください', '音声会話を再開できません', issue);
   if (!audible) return cue('paused', '音声OFF', '音声をONにしてください', '右上の音声ボタンで会話を再開できます。');
+  if (speaking && micStatus === 'interruptible') {
+    return { ...cue('listening', '案内中・マイクON', 'いま、お答えいただけます', voiceLabel
+      ? `${voiceLabel}をそのままお話しください。`
+      : '番号は数字だけで答えられます。'), duringGuide: true };
+  }
   if (speaking) return cue('speaking', 'つなぐの番', 'つなぐが話しています', 'いまは聞き取りを止めています。「どうぞ、お話しください」に変わってからお話しください。');
   if (!supported) return cue('error', 'マイク非対応', '文字入力をご利用ください', 'このブラウザでは音声入力を利用できません。下の「会話内容・文字入力」から入力できます。');
   if (!enabled) return cue('paused', 'マイクOFF', 'まず、マイクを許可してください', '一度許可すると、つなぐの挨拶後にお話しいただけます。');

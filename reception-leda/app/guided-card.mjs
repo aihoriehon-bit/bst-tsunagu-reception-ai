@@ -1,8 +1,8 @@
-import {choicesFor} from './guided-dialogue.mjs?v=20260921-kiosk-1';
+import {choicesFor} from './guided-dialogue.mjs?v=20261202-reception-1';
 export function createReceptionCard({onAnswer,onRestart}) {
   const panel=document.createElement('section');panel.className='guided-review';panel.hidden=true;
   panel.setAttribute('aria-label','受付内容の確認');panel.setAttribute('aria-live','polite');document.body.append(panel);
-  let mode='',enabled=false,timer,hideTimer;
+  let mode='',enabled=false,timer,hideTimer,correcting=false;
   const el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value;if(cls)n.className=cls;return n;};
   function clear(){clearTimeout(timer);clearTimeout(hideTimer);mode='';panel.hidden=true;panel.classList.remove('is-fading');panel.replaceChildren();}
   function button(label,answer,host){const b=el('button',label);b.type='button';b.disabled=!enabled;b.dataset.answer=answer;b.onclick=()=>{if(enabled&&mode==='confirm')onAnswer(answer);};host.append(b);}
@@ -11,8 +11,8 @@ export function createReceptionCard({onAnswer,onRestart}) {
     get canConfirm(){return true;},
     show(state){
       if(state.step!=='confirm'){if(mode!=='complete')clear();return;}
-      clear();mode='confirm';panel.hidden=false;
-      panel.append(el('div','','guided-review-cue'),el('p','受付内容の確認・デモ','guided-kicker'),el('h2','こちらの内容でよろしいですか？'));
+      clear();mode='confirm';panel.hidden=false;correcting=Boolean(state.correcting);
+      panel.append(el('div','','guided-review-cue'),el('p','受付内容の確認・デモ','guided-kicker'),el('h2',correcting?'訂正する項目をお選びください':'こちらの内容でよろしいですか？'));
       const grid=el('dl','','guided-review-grid');
       const recipient=[state.department,state.recipientReading||state.recipient].filter(Boolean).join(' ／ ');
       for(const [label,value] of [['お呼びする担当者',recipient],['来訪者の会社名',state.company],['来訪者のお名前',state.visitor],['ご用件',state.purpose]]){
@@ -22,7 +22,9 @@ export function createReceptionCard({onAnswer,onRestart}) {
       choicesFor(state).options.forEach(o=>button(o.value+' '+o.label,o.value,actions));
       panel.append(grid,el('p','番号でお答えください。ボタンでも選べます。','guided-review-hint'),actions,el('p','0 聞き直す　／　9 一つ前へ戻る　・　実際の電話や通知は行いません。','guided-review-note'));
     },
-    setSpeaking(value){if(mode==='confirm')panel.querySelector('.guided-review-hint').textContent=value?'案内中です。ボタンは選べます。音声は緑のマイクのあとにお願いします。':'番号でお答えください。ボタンでも選べます。';},
+    setSpeaking(value,duringGuide){if(mode==='confirm')panel.querySelector('.guided-review-hint').textContent=duringGuide||!value
+      ? correcting?'訂正する項目の番号をお答えください。ボタンでも選べます。':'番号・「はい」・「訂正」でお答えください。ボタンでも選べます。'
+      :'案内中です。音声は緑のマイクが出てからお答えください。';},
     setEnabled(value){enabled=value;if(mode==='confirm')panel.querySelectorAll('button').forEach(b=>b.disabled=!value);},
     setRestartEnabled(value){const b=panel.querySelector('[data-restart]');if(b)b.disabled=!value;},
     complete(){

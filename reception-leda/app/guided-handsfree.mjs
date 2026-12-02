@@ -1,15 +1,18 @@
-// Invalidate every recognition session before playback to discard echo/late results.
-export function createHandsfree({ Recognition, onText, onStatus, onInterim = () => {}, onVoiceActivity = () => {}, input = null, schedule = setTimeout, unschedule = clearTimeout }) {
+export function createHandsfree({ Recognition, onText, onStatus, onInterim = () => {}, onUnheard = () => {}, onVoiceActivity = () => {}, onGuideVoice = () => {}, selectInterruption = () => null, input = null, schedule = setTimeout, unschedule = clearTimeout }) {
   let enabled = false, active = false, present = false, audible = true, visible = true, speaking = false;
+  let answerDuringGuide = false;
   let current = null, restart = null, watchdog = null, token = 0, failures = 0, blocked = false;
   let voiceActive = false;
   let warm = Boolean(input), preparing = false, started = false, inputUnsupported = false;
+  let preparedSession = false;
   const voiceActivity = value => { if (voiceActive !== value) { voiceActive = value; onVoiceActivity(value); } };
   const baseEligible = () => Recognition && enabled && active && present && audible && visible && !blocked;
   const eligible = () => baseEligible() && (!speaking || warm);
+  const interruptsGuide = () => speaking && answerDuringGuide && preparedSession && input.echoProtected;
+  const listenStatus = () => interruptsGuide() ? 'interruptible' : speaking ? 'preparing' : 'listening';
   function stop() {
-    input?.setOpen(false); preparing = false; started = false;
-    voiceActivity(false);
+    input?.setOpen(false); preparing = false; started = false; preparedSession = false;
+    onGuideVoice(false); voiceActivity(false);
     token++; unschedule(restart); unschedule(watchdog); restart = watchdog = null;
     const old = current; current = null;
     try { old?.abort(); } catch { /* already stopped */ }
@@ -37,29 +40,57 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
   }
   function run(track, own) {
     const r = new Recognition(); current = r;
-    let error = '';
+    preparedSession = Boolean(track);
+    let error = '', beganDuringGuide = false;
     started = false;
     r.lang = 'ja-JP'; r.continuous = Boolean(track); r.interimResults = true; r.maxAlternatives = 5;
     const valid = () => own === token && current === r && eligible();
     r.onstart = () => { if (valid()) {
       started = true;
+      unschedule(watchdog); watchdog = null;
       // The first ordinary session may just have obtained microphone permission.
       // Retry preparing a gated track on the next AI turn, never mid-session.
       if (!track && input && !inputUnsupported) warm = true;
-      input?.setOpen(!speaking); onStatus(speaking ? 'preparing' : 'listening');
+      input?.setOpen(!speaking || interruptsGuide()); onStatus(listenStatus());
     } };
-    r.onspeechstart = () => { if (valid() && !speaking) voiceActivity(true); };
-    r.onspeechend = () => { if (valid() && !speaking) { voiceActivity(false); onStatus('processing'); } };
+    r.onspeechstart = () => {
+      if (!valid()) return;
+      beganDuringGuide = interruptsGuide();
+      if (beganDuringGuide) onGuideVoice(true);
+      if (!speaking) voiceActivity(true);
+    };
+    r.onspeechend = () => {
+      if (!valid()) return;
+      onGuideVoice(false);
+      if (!speaking) { voiceActivity(false); onStatus('processing'); }
+    };
     r.onaudioend = () => { if (valid() && !speaking) onStatus('processing'); };
     r.onresult = event => {
-      if (!valid() || speaking) return;
-      const result = event.results[event.resultIndex];
-      if (!result) return;
-      if (!result.isFinal) { onInterim(String(result[0]?.transcript || '').slice(0,300)); return; }
-      const alternatives = Array.from({length:Math.min(result.length,5)},(_,i)=>({transcript:String(result[i]?.transcript||'').trim().slice(0,300),confidence:result[i]?.confidence}));
-      const text = alternatives[0]?.transcript || '';
-      failures = 0; stop(); onStatus('processing'); onText(text, alternatives);
-      if (eligible() && !current && !preparing && restart === null) queue(0);
+      if (!valid() || (speaking && (!started || !interruptsGuide()))) return;
+      for (let i = event.resultIndex; i < event.results.length; i++) {
+        const result = event.results[i];
+        const alternatives = Array.from(result, item => ({
+          transcript: String(item.transcript || '').trim().slice(0, 300), confidence: item.confidence,
+        }));
+        const text = alternatives[0]?.transcript || '';
+        const needsInterruption = speaking || beganDuringGuide;
+        const interruption = needsInterruption ? selectInterruption(alternatives, beganDuringGuide) : null;
+        if (!result.isFinal) {
+          if (!needsInterruption || interruption) onInterim(text);
+          continue;
+        }
+        const heardVoice = beganDuringGuide;
+        beganDuringGuide = false;
+        onGuideVoice(false);
+        if (needsInterruption && !interruption) {
+          if (heardVoice && alternatives.every(item => !item.transcript)) onUnheard();
+          onStatus(listenStatus());
+          continue;
+        }
+        failures = 0; stop(); onStatus('processing'); onText(text, alternatives, interruption);
+        if (eligible() && !current && !preparing && restart === null) queue(0);
+        return;
+      }
     };
     r.onnomatch = () => {
       if (!valid() || speaking) return;
@@ -76,8 +107,9 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
     };
     r.onend = () => {
       if (own !== token || current !== r) return;
-      voiceActivity(false);
+      onGuideVoice(false); voiceActivity(false);
       current = null; unschedule(watchdog); watchdog = null;
+      preparedSession = false;
       input?.setOpen(false);
       if (!started && !error && ++failures >= 3) { blocked = true; input?.release(); onStatus('permission'); return; }
       started = false;
@@ -85,7 +117,7 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
     };
     try {
       if (track) r.start(track); else r.start();
-      watchdog = schedule(() => {
+      if (!started) watchdog = schedule(() => {
         if (own !== token || current !== r) return;
         const wasStarted = started;
         stop();
@@ -101,13 +133,16 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
   return {
     update(next = {}) {
       const wasSpeaking = speaking;
+      const wasInterruptible = interruptsGuide();
       ({ enabled = enabled, active = active, present = present, audible = audible, visible = visible, speaking = speaking } = next);
+      answerDuringGuide = next.answerDuringGuide ?? answerDuringGuide;
       if (!eligible()) { stop(); if (!baseEligible()) input?.release(); return; }
-      // Discard the previous visitor's session, then prepare the next one with
-      // SILENT input while AI audio plays. Never leave the raw mic on the service.
-      if (warm && speaking && !wasSpeaking) stop();
-      input?.setOpen(!speaking && started);
-      if (warm && wasSpeaking && !speaking && current && started) onStatus('listening');
+      // Keep the same protected track through the current question’s final どうぞ.
+      const keepAnswer = next.continueQuestion && interruptsGuide();
+      if (warm && speaking && ((!wasSpeaking && !keepAnswer) || (wasInterruptible && !answerDuringGuide))) stop();
+      const interruptible = interruptsGuide();
+      input?.setOpen(started && (!speaking || interruptible));
+      if (warm && current && started && (wasSpeaking !== speaking || wasInterruptible !== interruptible)) onStatus(listenStatus());
       else if (!current && !preparing && restart === null) queue(0);
     },
     retry() { failures = 0; blocked = false; inputUnsupported = false; warm = Boolean(input); stop(); input?.release(); queue(0); },

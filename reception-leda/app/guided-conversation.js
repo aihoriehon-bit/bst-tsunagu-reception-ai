@@ -1,13 +1,13 @@
-import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS } from './guided-dialogue.mjs?v=20260928-goahead-2';
-import { selectSpeechAnswer } from './guided-speech-input.mjs?v=20260921-kiosk-1';
-import { createChoicePanel } from './guided-panel.mjs?v=20260921-kiosk-1';
-import { createHandsfree } from './guided-handsfree.mjs?v=20260921-kiosk-1';
-import { conversationCue } from './conversation-cue.mjs?v=20260909-6';
-import { createReceptionCard } from './guided-card.mjs?v=20260921-kiosk-1';
+import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS } from './guided-dialogue.mjs?v=20261202-reception-1';
+import { selectSpeechAnswer, selectGuideInterruption } from './guided-speech-input.mjs?v=20261202-reception-1';
+import { createChoicePanel } from './guided-panel.mjs?v=20261202-reception-1';
+import { createHandsfree } from './guided-handsfree.mjs?v=20261202-reception-1';
+import { conversationCue } from './conversation-cue.mjs?v=20261202-reception-1';
+import { createReceptionCard } from './guided-card.mjs?v=20261202-reception-1';
 import { attachPanelLayout } from './panel-layout.mjs?v=20260915-panel-size-1';
-import { createTurnIndicator } from './turn-indicator.mjs?v=20260915-turn-bottom-1';
+import { createTurnIndicator } from './turn-indicator.mjs?v=20261202-reception-1';
 import { createMicLevel } from './mic-level.mjs?v=20260915-prepared-input-1';
-import { supportsPreparedInput, createRecognitionInput } from './recognition-input.mjs?v=20260915-prepared-input-1';
+import { supportsPreparedInput, createRecognitionInput } from './recognition-input.mjs?v=20261202-reception-1';
 const texts = await fetch(new URL('./dialogue-lines.json?v=20260915-delivery-addressee-1', import.meta.url)).then(r => {
   if (!r.ok) throw new Error('会話の台本を読み込めません');
   return r.json();
@@ -17,11 +17,13 @@ export const DIALOGUE_LINES = Object.fromEntries(Object.entries(texts).map(([key
   text, audio: `../../wide-desk-feedback/${key in GUIDED_TEXTS ? 'guided-audio' : 'audio'}/${key}.wav`, group: 'attend',
 }]));
 
-export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRestart, available, registeredNames = () => [] }) {
+export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnableAudio, onRestart, available, registeredNames = () => [] }) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const PREF = 'tsunagu-feedback-handsfree-enabled';
   let enabled = false, active = false, present = false, speaking = false, audible = true, state = {}, epoch = 0, micStatus = 'waiting';
   let issue = '';
+  let speechKey = '';
+  let recentInputAt = -Infinity;
   let voiceActivityAt = 0;
   let visitorSpeaking = false;
   let completed = false;
@@ -31,6 +33,7 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
   const recognitionInput = supportsPreparedInput() ? createRecognitionInput() : null;
   const micLevel = createMicLevel({ onLevel(value) {
     turnIndicator.setLevel(value);
+    if (speaking && micStatus === 'interruptible' && value > .20) recentInputAt = performance.now();
     // Catch the start of a real utterance before the remote speech-start event.
     if (!speaking && micStatus === 'listening' && value > .12) voiceActivityAt = Date.now();
   }, onReady: turnIndicator.setMeterReady, borrowStream: () => recognitionInput?.stream });
@@ -41,7 +44,7 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
     <p class="reception-question" data-question hidden></p>
     <div class="reception-summary" data-reception-summary hidden aria-live="polite"></div>
     <p class="conversation-note">確認用デモ：実際の電話・通知は行いません。</p>
-    ${recognitionInput ? '<p class="conversation-note">対応環境では、会話中のマイク接続を維持します。AIの発話中は音声認識へ無音を渡します。利用できない場合は通常の切り替え方式になります。</p>' : ''}
+    ${recognitionInput ? '<p class="conversation-note">番号・会社名・お名前の案内中も「マイクON」と出たらお答えいただけます。</p>' : ''}
     <div class="handsfree-summary"><button type="button" data-enable>マイクを許可</button><button type="button" data-disable hidden>音声会話を停止</button></div>
     <p class="conversation-note" data-setup>初回にマイクを許可すると、カメラの挨拶後にそのまま話せます。音声入力はブラウザの認識サービスへ送信される場合があります。</p>
     <details><summary>会話内容を確認</summary><div id="conversationBody">
@@ -76,7 +79,7 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
     if (state.step === 'done') { const note = document.createElement('p'); note.textContent = '実際の電話・通知は送信していません。受付スタッフへお声がけください。'; summary.append(note); summary.hidden = false; }
   }
   function renderCue() {
-    confirmation.setSpeaking(speaking);
+    confirmation.setSpeaking(speaking, speaking && micStatus === 'interruptible');
     if (completed) {
       turnIndicator.hide(); micLevel.setListening(false);
       q('.turn-cue').hidden = false;
@@ -84,7 +87,7 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
       panel.dataset.turn = 'waiting'; q('.turn-label').textContent = 'デモ終了';
       status.textContent = '受付デモが終了しました'; q('.turn-detail').textContent = issue || '「もう一度受付を試す」ボタンで、挨拶から再開できます。'; return;
     }
-    const cue = conversationCue({ speaking, enabled, supported: Boolean(Recognition), audible, active, present, visible: !document.hidden, micStatus, issue });
+    const cue = conversationCue({ speaking, enabled, supported: Boolean(Recognition), audible, active, present, visible: !document.hidden, micStatus, voiceLabel: choicesFor(state).voiceField ? (state.step === 'visitorName' ? 'お名前' : '会社名') : '', issue });
     const visible = !document.hidden && (active && present || speaking);
     turnIndicator.show(cue, { visible, host: confirmation.cueHost || choicePanel.cueHost });
     choicePanel.setCue(cue);
@@ -103,9 +106,16 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
     while (log.children.length > 30) log.firstChild.remove();
     log.scrollTop = log.scrollHeight;
   }
-  const listener = createHandsfree({ Recognition, input: recognitionInput,
+  const listener = createHandsfree({ Recognition, input: recognitionInput, onGuideVoice,
     onInterim(text) { choicePanel.setHeard(text,true); },
-    onText(text,alternatives) {
+    onUnheard() { choicePanel.showUnheard(); },
+    selectInterruption(alternatives, recognizedSpeechStart) {
+      // Require visitor-side mic activity as well as an explicit answer.
+      if (!recognizedSpeechStart && performance.now() - recentInputAt > 2200) return null;
+      return selectGuideInterruption(alternatives, choicesFor(state));
+    },
+    onText(text,alternatives,interruption) {
+      if (interruption) { submit(interruption,text,true); return; }
       const selected=selectSpeechAnswer(alternatives||[{transcript:text}],choicesFor(state));
       submit(selected.text,selected.heard||text,true);
     },
@@ -126,7 +136,10 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
     confirmation.setRestartEnabled(canRestart);
     confirmation.setEnabled(active && present && !completed && !document.hidden);
     choicePanel.setEnabled(active && present && !completed && !document.hidden, speaking);
-    listener.update({ enabled, active: active && !completed, present, speaking, audible, visible: !document.hidden });
+    const info = choicesFor(state);
+    const answerDuringGuide = (info.options.length > 0 || info.voiceField) && (speechKey === info.key || speechKey === 'guideGoAhead');
+    listener.update({ enabled, active: active && !completed, present, speaking, answerDuringGuide,
+      continueQuestion: answerDuringGuide && speechKey === 'guideGoAhead', audible, visible: !document.hidden });
     q('[data-disable]').hidden = !enabled || !Recognition;
     q('[data-enable]').hidden = !Recognition || (enabled && !listener.blocked);
     q('[data-setup]').hidden = enabled;
@@ -136,14 +149,18 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
     text = String(text).trim().slice(0, 300);
     if ((!text && !voice) || !active || !present || completed || !available() || document.hidden) return;
     voiceActivityAt = Date.now();
-    issue = ''; speaking = true; sync(); onInterrupt(); append('あなた', heard||'聞き取れませんでした');
+    issue = ''; speechKey = ''; speaking = true; sync(); onInterrupt();
     const result = respond(text, state);
+    const nameAnswer = ['visitorName', 'nameReadingChoice'].includes(state.step);
+    const nameDisplay = nameAnswer && result.state.step === 'nameCheck' ? result.state.visitor
+      : nameAnswer && result.state.step === 'nameReadingChoice' ? 'お名前の読みを確認中' : '';
+    append('あなた', nameDisplay || heard || '聞き取れませんでした');
     if (state.step === 'confirm' && result.key === 'guideComplete') {
       completed = true;
       confirmation.complete();
     }
     state = result.state; renderReception(); sync();
-    choicePanel.setHeard(voice?heard:'');
+    choicePanel.setHeard(voice?(nameDisplay||heard):'');
     const own = ++epoch; append('つなぐ', [texts[result.prefix],texts[result.key]].filter(Boolean).join(''));
     const playReply = () => speakPrompt(result.key, () => {
       if (own !== epoch || !active) return;
@@ -159,13 +176,13 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
   function speakPrompt(key, onFinish, onFailure, isCurrent) {
     onSpeak(key, () => {
       if (!isCurrent()) return;
-      if (key !== choicesFor(state).key) { onFinish(); return; }
+      if (key === 'guideGoAhead' || key !== choicesFor(state).key) { onFinish(); return; }
       append('つなぐ', texts.guideGoAhead);
       onSpeak('guideGoAhead', onFinish, onFailure);
     }, onFailure);
   }
   function close() {
-    active = false; epoch++; state = {}; speaking = false; completed = false; confirmation.clear(); choicePanel.hide(); issue = ''; listener.update({ active: false });
+    active = false; epoch++; state = {}; speaking = false; speechKey = ''; completed = false; confirmation.clear(); choicePanel.hide(); issue = ''; listener.update({ active: false });
     log.replaceChildren(); choicePanel.setHeard(''); renderReception(); sync();
   }
   async function restartReception() {
@@ -213,10 +230,14 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
       append('つなぐ', texts[result.key]);
       return result.key;
     },
-    beginReception(role, identity) { if (!active) { state = initialReceptionState(role, identity); log.replaceChildren(); renderReception(); } active = true; speaking = false; sync(); },
+    beginReception(role, identity) { if (!active) { state = initialReceptionState(role, identity); log.replaceChildren(); renderReception(); } active = true; speaking = false; speechKey = ''; sync(); },
     setPresence(value) { if (present !== value) { present = value; sync(); } },
     setAudible(value) { audible = value; issue = ''; sync(); },
-    speechStarted() { speaking = true; issue = ''; micStatus = 'preparing'; sync(); },
+    speechStarted(key) {
+      speaking = true; speechKey = key; issue = '';
+      if (key !== 'guideGoAhead') recentInputAt = -Infinity;
+      micStatus = 'preparing'; sync();
+    },
     repeatPrompt() {
       if (!active || completed || !present || document.hidden || !audible) return;
       const own = epoch;
@@ -224,6 +245,6 @@ export function createConversation({ onSpeak, onInterrupt, onEnableAudio, onRest
       speaking = true; sync(); append('つなぐ',texts[key]);
       speakPrompt(key, () => { if (own === epoch) {speaking=false;sync();} }, () => {if (own === epoch) {speaking=false;sync();}}, () => own === epoch && active);
     },
-    speechFinished() { speaking = false; sync(); },
+    speechFinished() { speaking = false; speechKey = ''; sync(); },
   };
 }

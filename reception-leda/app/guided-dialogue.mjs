@@ -1,6 +1,7 @@
 import { receptionPlan as originalPlan } from './visitor-matching.mjs?v=20260915-group-names-1';
 import { DIRECTORY, departmentById, directoryPage, PAGE_SIZE } from './guided-directory.mjs?v=20260921-kiosk-1';
-import { spokenNumber } from './guided-speech-input.mjs?v=20260921-kiosk-1';
+import { spokenNumber, confirmationReply, spokenVisitorName } from './guided-speech-input.mjs?v=20261202-reception-1';
+import { spokenNameReadings, registeredNameForReception } from './visitor-name-kana.mjs?v=20261202-reception-1';
 export { spokenNumber };
 const c=(label,value)=>({label,value:String(value)});
 const pageOptions=(items,page,format)=>[
@@ -43,17 +44,18 @@ export function choicesFor(s){
       const d=departmentById(s.departmentId);if(!d)return choicesFor({...s,step:'department',page:0});
       return o(`guideStaff_${d.id}_${s.page||0}`,`${d.name}の担当者をお選びください`,[...pageOptions(d.people,s.page||0,p=>p.name+sample),c('この部署のどなたでも',7)],{sample:DIRECTORY.sample});
     }
-    case 'company':return o('guideCompany','あなたの会社名をお話しください',[],{voiceField:true,fieldLabel:'聞き取った会社名'});
-    case 'companyCheck':return o('guideCompanyCheck','会社名は合っていますか？',[c('合っています',1),c('会社名を言い直す',2),c('個人での来訪',3)],{value:s.company,fieldLabel:'会社名'});
-    case 'visitorName':return o('guideName','あなたのお名前をお話しください',[],{voiceField:true,fieldLabel:'聞き取ったお名前'});
-    case 'nameCheck':return o('guideNameCheck','お名前は合っていますか？',[c('合っています',1),c('名前を言い直す',2)],{value:s.visitor,fieldLabel:'お名前'});
-    case 'confirm':return o('guideConfirm','受付内容をご確認ください',[c('受付を完了',1),c('担当者を訂正',2),c('会社名を訂正',3),c('名前を訂正',4),c('用件を訂正',5),c('来訪の種類を訂正',6)]);
+    case 'company':return o('guideCompany','あなたの会社名をお話しください',[],{voiceField:true,companyName:true,guideText:GUIDED_TEXTS.guideCompany,fieldLabel:'聞き取った会社名'});
+    case 'companyCheck':return o('guideCompanyCheck','会社名は合っていますか？',[c('合っています',1),c('会社名を言い直す',2),c('個人での来訪',3)],{value:s.company,fieldLabel:'会社名',confirmation:true});
+    case 'visitorName':return o('guideName',s.nameReadingNeeded?'お名前の読みをもう一度お話しください':'あなたのお名前をお話しください',[],{voiceField:true,guideText:GUIDED_TEXTS.guideName,fieldLabel:'聞き取ったお名前'});
+    case 'nameReadingChoice':return o('guideGoAhead','お名前の読みをお選びください',[...s.nameReadingOptions.map((reading,index)=>c(reading,index+1)),c('お名前を言い直す',7)]);
+    case 'nameCheck':return o('guideNameCheck','お名前は合っていますか？',[c('合っています',1),c('名前を言い直す',2)],{value:s.visitor,fieldLabel:'お名前',confirmation:true});
+    case 'confirm':return o(s.correcting?'guideGoAhead':'guideConfirm',s.correcting?'訂正する項目をお選びください':'受付内容をご確認ください',[...(s.correcting?[]:[c('受付を完了',1)]),c('担当者を訂正',2),c('会社名を訂正',3),c('名前を訂正',4),c('用件を訂正',5),c('来訪の種類を訂正',6)],{confirmation:true});
     default:return o('guideRoute','ご用件をお選びください',[c('弊社スタッフとお約束',1),c('宅急便や納品など',2),c('お約束なしの来訪',3)]);
   }
 }
 export function initialReceptionState(role,identity){
   const known=identity?.source==='face'&&identity.name;
-  return {role:role||'guest',step:role==='employee'?'employee':'route',...(known?{visitor:identity.name,recognizedName:identity.name}:{})};
+  return {role:role||'guest',step:role==='employee'?'employee':'route',...(known?{visitor:registeredNameForReception(identity),recognizedName:identity.name}:{})};
 }
 export function receptionPlan(person,defaultKey,demoKey){
   const p=originalPlan(person,defaultKey,demoKey);
@@ -72,22 +74,24 @@ function next(s){
 export function recognizeLateVisitor(previous,identity){
   if(identity?.source!=='face'||!identity.name||['confirm','done','cancelled'].includes(previous.step))return null;
   const s={...previous,recognizedName:identity.name};
-  if(!s.visitor&&!s.nameRetry){s.visitor=identity.name;s.visitorConfirmed=false;if(s.step==='visitorName')s.step='nameCheck';}
+  if(!s.visitor&&!s.nameRetry&&!s.nameReadingNeeded&&s.step!=='nameReadingChoice'){s.visitor=registeredNameForReception(identity);s.visitorConfirmed=false;if(s.step==='visitorName')s.step='nameCheck';}
   if(!s.category&&identity.role==='employee'){s.role='employee';s.step='employee';}
   return {state:s,key:identity.role==='employee'?'chatRecognizedEmployee':identity.role==='delivery'?'chatRecognizedDelivery':'chatRecognizedGuest'};
 }
 export const recognizeLateGuest=recognizeLateVisitor;
 export const recognizeLateEmployee=()=>null;
-function spokenField(text,kind){
+function spokenCompany(text){
   if(!text||text.length>80||spokenNumber(text)!==null||/^(はい|いいえ|分かりません|わかりません|もう一度|ありがとう|音声認識に失敗|聞き取れ)/.test(text))return null;
   let value=text.replace(/[。！!\s]+$/,'').replace(/(?:と申します|でございます|です)$/,'');
-  value=value.replace(kind==='company'?/^(?:会社名は|会社は|勤務先は|所属は)/:/^(?:私の名前は|わたしの名前は|名前は|私は|わたしは)/,'').trim();
+  value=value.replace(/^(?:会社名は|会社は|勤務先は|所属は)[、,\s]*/,'').trim();
   return value||null;
 }
 export function respond(input,previous={}){
   const text=String(input).normalize('NFKC').trim().slice(0,300);
   let s={...previous,step:previous.step||'route'};
-  const answer=(extra={})=>({state:s,key:choicesFor(s).key,...extra}),n=spokenNumber(text);
+  const reply=choicesFor(s).confirmation?confirmationReply(text):null;
+  const correction=text==='correction'||reply==='correction';
+  const answer=(extra={})=>({state:s,key:choicesFor(s).key,...extra}),n=reply==='1'?1:spokenNumber(text);
   if(n===0||/^(もう一度|もう一回|聞き直し|聞こえない)/.test(text))return answer();
   if(n===9||/^(戻る|もどる|前に戻)/.test(text)){
     const history=s.history||[];if(!history.length)return answer();s={...history.at(-1),history:history.slice(0,-1)};return answer();
@@ -96,7 +100,7 @@ export function respond(input,previous={}){
   if(/^(キャンセル|取り消し)/.test(text))return {key:'chatCancel',state:{...s,step:'cancelled'}};
   const snapshot={...s};delete snapshot.history;
   const advance=result=>({...result,state:{...result.state,history:[...(previous.history||[]),snapshot].slice(-25)}});
-  const move=step=>{s.step=step;s.page=0;return advance(answer());};
+  const move=step=>{s.step=step;s.page=0;delete s.correcting;return advance(answer());};
   const retry=()=>answer({prefix:choicesFor(s).voiceField?'guideRetry':'guideUnclear',unrecognized:true});
   if(s.step==='employee'){
     if(n===1)return move('route');if(n===2)return {key:'chatNoPurpose',state:s};return retry();
@@ -125,22 +129,33 @@ export function respond(input,previous={}){
   }
   if(s.step==='company'){
     if(/^(個人|こじん|会社名なし|会社なし)(?:です)?[。！!\s]*$/.test(text)){s.company='個人での来訪';s.companyConfirmed=true;return advance(next(s));}
-    const value=spokenField(text,'company');if(!value)return retry();s.company=value;s.companyConfirmed=false;return move('companyCheck');
+    const value=spokenCompany(text);if(!value)return retry();s.company=value;s.companyConfirmed=false;return move('companyCheck');
   }
   if(s.step==='companyCheck'){
-    if(n===1||/^(はい|合っています|あっています)[。！!\s]*$/.test(text)){s.companyConfirmed=true;return advance(next(s));}
-    if(n===2){delete s.company;s.companyConfirmed=false;return move('company');}
+    if(n===1){s.companyConfirmed=true;return advance(next(s));}
+    if(n===2||correction){delete s.company;s.companyConfirmed=false;return move('company');}
     if(n===3){s.company='個人での来訪';s.companyConfirmed=true;return advance(next(s));}return retry();
   }
   if(s.step==='visitorName'){
-    const value=spokenField(text,'name');if(!value)return retry();s.visitor=value;s.visitorConfirmed=false;return move('nameCheck');
+    const value=spokenVisitorName(text);if(!value)return retry();
+    const readings=spokenNameReadings(value);
+    if(!readings.length){s.nameReadingNeeded=true;return retry();}
+    delete s.nameReadingNeeded;
+    if(readings.length>1){s.nameReadingOptions=readings.slice(0,6);return move('nameReadingChoice');}
+    s.visitor=readings[0];s.visitorConfirmed=false;return move('nameCheck');
+  }
+  if(s.step==='nameReadingChoice'){
+    if(n===7){delete s.nameReadingOptions;s.nameReadingNeeded=true;s.nameRetry=true;return move('visitorName');}
+    const reading=s.nameReadingOptions[n-1];if(!reading)return retry();
+    delete s.nameReadingOptions;s.visitor=reading;s.visitorConfirmed=false;return move('nameCheck');
   }
   if(s.step==='nameCheck'){
-    if(n===1||/^(はい|合っています|あっています)[。！!\s]*$/.test(text)){s.visitorConfirmed=true;return advance(next(s));}
-    if(n===2){delete s.visitor;s.visitorConfirmed=false;s.nameRetry=true;return move('visitorName');}return retry();
+    if(n===1){s.visitorConfirmed=true;return advance(next(s));}
+    if(n===2||correction){delete s.visitor;s.visitorConfirmed=false;s.nameRetry=true;return move('visitorName');}return retry();
   }
   if(s.step==='confirm'){
-    if(n===1||/^(はい|合っています|あっています)[。！!\s]*$/.test(text)){
+    if(correction){if(s.correcting)return answer();s.correcting=true;return advance(answer());}
+    if(n===1&&!s.correcting){
       if(!s.recipient||!s.companyConfirmed||!s.visitorConfirmed||!s.purpose)return advance(next(s));
       return {key:'guideComplete',state:{...s,step:'done'}};
     }

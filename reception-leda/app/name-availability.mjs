@@ -17,7 +17,7 @@ export function nameAvailability(person) {
   if (parts?.length === 1) return nameAvailability(parts[0]);
   const name = String(person?.name || '').trim();
   const reading = String(person?.reading || '').trim();
-  if (!name && !reading) return { state: 'empty', title: '名字・名前の収録チェック', detail: '名前または読みがなを入力すると、自動で確認します。' };
+  if (!name && !reading) return { state: 'empty', title: '名字・名前の収録チェック', detail: '名前の読みが確定すると、録音の有無を確認できます。' };
   const found = recordedName({ name, reading });
   if (found?.voice === 'Gemini Leda') return { state: 'recorded', title: '収録済み（Leda音声）', detail: `「${found.reading}さん」はGeminiのLeda音声で試聴・呼びかけます。${found.listeningApproved ? '試聴確認済みです。' : '名前を試聴して発音をご確認ください。'}` };
   if (found) return { state: 'missing', title: 'Leda未準備（端末音声）', detail: `「${found.reading}さん」は端末の日本語音声で試聴・呼びかけます。` };
@@ -35,12 +35,12 @@ export function bindNameAvailability({ nameInput, readingInput, panel, additiona
   const composing = new Set();
   const refresh = () => {
     if (composing.size) return;
-    const result = nameAvailability(getPerson ? getPerson() : { name: nameInput.value, reading: readingInput.value });
+    const result = nameAvailability(getPerson ? getPerson() : { name: nameInput.value, reading: readingInput?.value });
     panel.dataset.state = result.state;
     panel.querySelector('[data-availability-title]').textContent = result.title;
     panel.querySelector('[data-availability-detail]').textContent = result.detail;
   };
-  for (const field of [nameInput, readingInput, ...additionalInputs]) {
+  for (const field of [nameInput, readingInput, ...additionalInputs].filter(Boolean)) {
     field.addEventListener('compositionstart', () => composing.add(field));
     field.addEventListener('compositionend', () => { composing.delete(field); refresh(); });
     field.addEventListener('input', event => { if (!event.isComposing) refresh(); });

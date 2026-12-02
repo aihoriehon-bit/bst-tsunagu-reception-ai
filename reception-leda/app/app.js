@@ -3,12 +3,12 @@ import { needsAudioGesture, primeSpeechPlayer } from './audio-access.mjs?v=20260
 import { createWorkerAvatar } from "../model/worker-avatar.js?v=20261006-memo-10";
 import { buildShadowFloor } from "../model/environment.js?v=20261005-idle-6";
 import { EXTRA_SPEECH } from "../../wide-desk/additional-speech.js?v=20260909-conversation-1";
-import { createVisitorRecognition } from "./visitor-recognition.js?v=20261021-leda-pitch-b-1";
+import { createVisitorRecognition } from "./visitor-recognition.js?v=20261202-reception-1";
 import { createPersonDetector, createBodyConfirmation } from "./person-presence.mjs?v=20260915-detection-box-1";
 import { CAMERA_CONSTRAINTS, createDetectionLoop } from "./face-detection.mjs?v=20260915-auto-region-1";
-import { receptionPlan } from "./guided-dialogue.mjs?v=20260928-goahead-2";
+import { receptionPlan } from "./guided-dialogue.mjs?v=20261202-reception-1";
 import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261021-leda-pitch-b-1";
-import { createConversation, DIALOGUE_LINES } from "./guided-conversation.js?v=20260928-goahead-2";
+import { createConversation, DIALOGUE_LINES } from "./guided-conversation.js?v=20261202-reception-1";
 import { applyLedaSpeechLines, ledaAudioURL } from '../model/leda-voice-profile.mjs?v=20261021-leda-pitch-b-1';
 
 const MODEL_URL = "../blender/tsunagu-reception-actions-20260826.glb?v=20260831-pc-gaze-1";
@@ -255,6 +255,7 @@ const conversation = createConversation({
     conversation.setAudible(true);
     if (sensorAttending && !greetingPending && !conversation.active) beginSensorGreeting();
   },
+  onGuideVoice(active) { speechPlayer.volume = active ? 0.18 : 1; },
   onInterrupt() { cancelSpeechSequence(false); sequenceId++; greetingPending = false; },
   onRestart() { return beginSensorGreeting(); },
   onSpeak(key, onFinish, onFailure) { speakLine(key, null, { standForSpeech: true, onFinish, onFailure }); },
@@ -410,7 +411,7 @@ async function speakLine(speechKey, button = null, { onFinish = null, onFailure 
   }
 
   cancelSpeechSequence(false);
-  conversation.speechStarted();
+  conversation.speechStarted(speechKey);
   speechBusy = true;
   const ownRequest = speechRequestId;
   sequenceId += 1;
@@ -1200,6 +1201,9 @@ async function beginSensorGreeting() {
 function playReceptionGreeting(index) {
   const key = currentReceptionPlan?.greeting[index];
   if (!key) { greetingPending = false; conversation.beginReception(currentReceptionPlan?.role, currentReceptionPlan?.identity); return; }
+  if (!conversation.active && (key === 'guideRoute' || key === 'guideEmployee')) {
+    conversation.beginReception(currentReceptionPlan.role, currentReceptionPlan.identity);
+  }
   const person = currentReceptionPlan.greetingPeople?.[key];
   if (person && !recognizedPersonPresent(person)) { playReceptionGreeting(index+1); return; }
   currentVisitorSpeechKey = key;

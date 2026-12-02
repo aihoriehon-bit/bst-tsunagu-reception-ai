@@ -29,6 +29,10 @@ export function createRecognitionInput({ mediaDevices = globalThis.navigator?.me
   return {
     setOpen, release,
     get stream() { return live() ? resource.raw : null; },
+    get echoProtected() {
+      const setting = this.stream?.getAudioTracks()[0]?.getSettings().echoCancellation;
+      return setting === true || setting === 'all';
+    },
     getTrack() {
       if (live()) return Promise.resolve(resource.output.stream.getAudioTracks()[0]);
       if (pending) return pending;

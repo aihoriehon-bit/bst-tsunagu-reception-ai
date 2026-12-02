@@ -47,8 +47,8 @@ export function createTurnIndicator() {
         el.dataset.turn = mode;
         el.querySelector('svg').innerHTML = mode === 'speaking' ? speaker : mic;
       }
-      const heading = mode === 'listening' ? 'どうぞ、お話しください' : cue.title;
-      const explanation = mode === 'listening' ? '緑のマイクが目印です。普通の声でお話しください。'
+      const heading = mode === 'listening' && !cue.duringGuide ? 'どうぞ、お話しください' : cue.title;
+      const explanation = cue.duringGuide ? cue.detail : mode === 'listening' ? '緑のマイクが目印です。普通の声でお話しください。'
         : mode === 'speaking' ? 'いまは聞き取りをお休みしています。少しお待ちください。' : cue.detail;
       if (title.textContent !== heading) title.textContent = heading;
       if (detail.textContent !== explanation) detail.textContent = explanation;
