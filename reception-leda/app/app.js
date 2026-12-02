@@ -3,11 +3,11 @@ import { needsAudioGesture, primeSpeechPlayer } from './audio-access.mjs?v=20260
 import { createWorkerAvatar } from "../model/worker-avatar.js?v=20261006-memo-10";
 import { buildShadowFloor } from "../model/environment.js?v=20261005-idle-6";
 import { EXTRA_SPEECH } from "../../wide-desk/additional-speech.js?v=20260909-conversation-1";
-import { createVisitorRecognition } from "./visitor-recognition.js?v=20261202-reception-1";
+import { createVisitorRecognition } from "./visitor-recognition.js?v=20261202-greeting-kana-1";
 import { createPersonDetector, createBodyConfirmation } from "./person-presence.mjs?v=20260915-detection-box-1";
 import { CAMERA_CONSTRAINTS, createDetectionLoop } from "./face-detection.mjs?v=20260915-auto-region-1";
 import { receptionPlan } from "./guided-dialogue.mjs?v=20261202-reception-1";
-import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261021-leda-pitch-b-1";
+import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261202-greeting-kana-1";
 import { createConversation, DIALOGUE_LINES } from "./guided-conversation.js?v=20261202-reception-1";
 import { applyLedaSpeechLines, ledaAudioURL } from '../model/leda-voice-profile.mjs?v=20261021-leda-pitch-b-1';
 

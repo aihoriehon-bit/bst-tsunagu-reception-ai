@@ -6,8 +6,40 @@ import { selectGuideInterruption, selectSpeechAnswer, spokenNumber } from '../..
 import { conversationCue } from '../../reception-leda/app/conversation-cue.mjs';
 import { committedNameReading, registrationFromKana, registrationKanaFields, validateRegistrationKana, validateRegistrationName } from '../../reception-leda/app/registration-name.mjs';
 import { hasNameReading } from '../../reception-leda/app/name-confirmation.mjs';
+import { configureLedaNameBank } from '../../reception-leda/app/name-library.mjs?v=20261021-leda-pitch-b-1';
+import { nameLine } from '../../reception-leda/app/name-voice.js';
 
 const transcripts = (...values) => values.map(transcript => ({ transcript }));
+
+test('face greetings display the pronunciation of existing registrations in katakana', async () => {
+  const surname = Object.freeze({ name: '山崎', reading: 'やまざき' });
+  assert.deepEqual(await nameLine(surname), { text: 'ヤマザキさん。', spokenText: 'やまざきさん', group: 'named' });
+  assert.equal((await nameLine({ name: '福田さん', reading: 'ふくださん' })).text, 'フクダさん。');
+  assert.equal((await nameLine({ name: '福田', reading: 'ﾌｸﾀﾞ' })).text, 'フクダさん。');
+  const full = { name: '山崎 太郎', nameMode: 'full', nameParts: [surname, { name: '太郎', reading: 'たろう' }] };
+  assert.deepEqual(await nameLine(full), { text: 'ヤマザキ タロウさん。', spokenText: 'やまざきたろうさん', group: 'named' });
+  assert.equal((await nameLine({ name: '福田' })).text, 'フクダさん。');
+  assert.equal((await nameLine({ name: 'ジャン・ピエール' })).text, 'ジャン・ピエールさん。');
+  assert.equal((await nameLine({ name: '髙𠮷' })).text, '髙𠮷さん。');
+  await assert.rejects(nameLine({ ...surname, nameCallingEnabled: false }), /OFF/);
+});
+
+test('the recorded greeting uses the same katakana display as device speech', async t => {
+  const originalLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'location', { configurable: true, value: { hostname: 'localhost' } });
+  t.after(() => {
+    if (originalLocation) Object.defineProperty(globalThis, 'location', originalLocation);
+    else delete globalThis.location;
+  });
+  configureLedaNameBank([{ reading: 'ふくだ', voice: 'Gemini Leda', audio: '../model/leda-names-b/test-name.mp3' }]);
+  try {
+    const line = await nameLine({ name: '福田', reading: 'ふくだ' });
+    assert.equal(line.text, 'フクダさん。');
+    assert.match(line.audio, /test-name\.mp3$/);
+  } finally {
+    configureLedaNameBank([]);
+  }
+});
 
 test('new face registration uses only kana and supplies separate readings for full names', () => {
   const surname = registrationFromKana('surname', 'やまだ', '');

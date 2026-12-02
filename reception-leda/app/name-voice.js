@@ -1,7 +1,7 @@
 import { readingFor } from './kana-name.mjs?v=20260909-5';
 import { shouldCallName } from './name-confirmation.mjs?v=20261021-leda-pitch-b-1';
 import { recordedName } from './name-library.mjs?v=20261021-leda-pitch-b-1';
-import { structuredParts, validateRegistrationName } from './registration-name.mjs?v=20261021-leda-pitch-b-1';
+import { registrationKatakana, structuredParts, validateRegistrationName } from './registration-name.mjs?v=20261202-reception-1';
 import { fullNameAudio } from './full-name-audio.mjs?v=20261021-leda-pitch-b-1';
 // Existing uploaded WAVs stay stored. Reading selects a prepared Leda name,
 // otherwise the whole name uses device speech. Legacy recordings are not played.
@@ -51,6 +51,12 @@ export const callName = value => {
   const literal = raw.normalize('NFKC').replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60));
   return (complete?.reading === literal || complete?.names.includes(raw) ? raw : raw.replace(/(?:さん|様|さま)$/, '')) + 'さん';
 };
+function displayNameReading(reading, name) {
+  const kana = registrationKatakana(reading);
+  const existing = registrationKatakana(name);
+  // Keep existing separators when the registered spelling matches the spoken reading.
+  return existing.replace(/[ ・]/g, '') === kana ? existing : kana;
+}
 export async function nameLine(person, { audition = false } = {}) {
   if (!person?.name) return null;
   if (!audition && !shouldCallName(person)) throw new Error('この方の名前呼びはOFFです。');
@@ -58,21 +64,26 @@ export async function nameLine(person, { audition = false } = {}) {
   if (parts) validateRegistrationName(person);
   if (parts?.length === 2) {
     const recordings = parts.map(part => recordedName(part));
+    const readings = parts.map((part, index) => recordings[index]?.reading || readingFor(part));
+    const displayName = readings.map((reading, index) => displayNameReading(reading, parts[index].name) || parts[index].name).join(' ');
+    const text = displayName + 'さん。';
     try {
       const audio = await fullNameAudio(recordings[0], recordings[1]);
-      if (audio) return { text: person.name + 'さん。', audio, group: 'named' };
+      if (audio) return { text, audio, group: 'named' };
     } catch (error) {
       console.warn('フルネーム音声を準備できなかったため、端末音声で読み上げます。', error.message);
     }
     // Never play a partial name or repeat the honorific on fallback.
-    const reading = parts.map(part => recordedName(part)?.reading || readingFor(part)).join('');
-    return { text: person.name + 'さん。', spokenText: reading + 'さん', group: 'named' };
+    return { text, spokenText: readings.join('') + 'さん', group: 'named' };
   }
   const recording = recordedName(person);
   const audio = recording?.voice === 'Gemini Leda' ? recording.audio : null;
+  const spokenText = callName(recording?.reading || readingFor(person));
+  const displayReading = displayNameReading(spokenText.replace(/さん$/, ''), person.name);
+  const text = (displayReading ? displayReading + 'さん' : callName(person.name)) + '。';
   return audio
-    ? { text: callName(person.name) + '。', audio, group: 'named' }
-    : { text: callName(person.name) + '。', spokenText: callName(recording?.reading || readingFor(person)), group: 'named' };
+    ? { text, audio, group: 'named' }
+    : { text, spokenText, group: 'named' };
 }
 let utterance = null, previewAudio = null, cancelPreview = null, previewRequest = 0;
 export function cancelNameVoice() {

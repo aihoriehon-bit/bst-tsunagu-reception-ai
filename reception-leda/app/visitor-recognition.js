@@ -1,5 +1,5 @@
 import { ROLES, validVector, matchFace, clothingSignature, matchClothing } from './visitor-matching.mjs?v=20260915-group-names-1';
-import { previewName, cancelNameVoice } from './name-voice.js?v=20261021-leda-pitch-b-1';
+import { previewName, cancelNameVoice } from './name-voice.js?v=20261202-greeting-kana-1';
 import { nameApprovalToken, isNameApproved, createNameAudition, shouldCallName, hasNameReading } from './name-confirmation.mjs?v=20261021-leda-pitch-b-1';
 import { bindNameAvailability } from './name-availability.mjs?v=20261202-reception-1';
 import { committedNameReading, katakanaForEditing, registrationFromKana, registrationKanaFields, registrationKatakana, restoreRegistrationName, validateRegistrationKana, validateRegistrationName } from './registration-name.mjs?v=20261202-reception-1';
