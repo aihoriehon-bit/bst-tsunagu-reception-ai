@@ -38,7 +38,10 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
   const live = document.createElement('span');
   live.className = 'recognition-status';
   live.setAttribute('aria-live', 'polite');
-  panel.querySelector('.camera-info').append(live);
+  const details = document.createElement('div');
+  details.hidden = true;
+  details.append(live);
+  panel.querySelector('.camera-info').append(details);
   const open = document.createElement('button');
   open.type = 'button'; open.textContent = '顔・配達登録';
   const delivery = document.createElement('button');
@@ -98,17 +101,31 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     </details></div>`;
   document.body.append(dialog);
   const q = s => dialog.querySelector(s);
-  const overlays = [createDetectionOverlay(video), createDetectionOverlay(q('.identity-preview'))];
-  let bodyBoxes = [];
+  const receptionOverlay = createDetectionOverlay(video);
+  const registrationOverlay = createDetectionOverlay(q('.identity-preview'));
+  let bodyBoxes = [], displayed = { faces: [], bodies: [] };
   const detectionLegend = document.createElement('span'); detectionLegend.className = 'detection-legend';
-  detectionLegend.textContent = '検出枠：青＝顔／橙＝人の姿';
-  panel.querySelector('.camera-info').append(detectionLegend);
+  details.append(detectionLegend);
   const note = document.createElement('p'); note.className = 'identity-note camera-tip';
   note.textContent = '青枠＝顔／橙枠＝人の姿。番号は場所の目印です。同じ人に両方の枠が付きます。枠は本人確認済みの意味ではありません。';
   q('[data-region-status]').after(note);
-  function drawDetections() {
-    overlays.forEach(o => o.update(faces, bodyBoxes));
-    detectionLegend.textContent = `検出枠：青＝顔 ${faces.length}／橙＝姿 ${bodyBoxes.length}`;
+  function clearReceptionDisplay() {
+    if (details.hidden) return false;
+    details.hidden = true;
+    receptionOverlay.clear();
+    displayed = { faces: [], bodies: [] };
+    live.textContent = '';
+    detectionLegend.textContent = '';
+    return true;
+  }
+  function drawDetections(next) {
+    registrationOverlay.update(faces, bodyBoxes);
+    if (!next.faces.length && !next.bodies.length) { clearReceptionDisplay(); return; }
+    if (details.hidden || !next.faces.length) live.textContent = '';
+    displayed = next;
+    details.hidden = false;
+    receptionOverlay.update(next.faces, next.bodies);
+    detectionLegend.textContent = `検出枠：青＝顔 ${next.faces.length}／橙＝姿 ${next.bodies.length}`;
   }
   q('[data-region]').value = regionMode;
   const effectiveRegion = () => regionMode === 'auto' ? autoRegion.mode : regionMode;
@@ -122,7 +139,7 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
   }
   showRegion();
   q('[data-region]').addEventListener('change', () => {
-    regionMode = q('[data-region]').value; autoRegion.reset(); regionEpoch++; faces = []; peopleCount = 0; bodyBoxes = []; overlays.forEach(o=>o.clear()); reset(); showRegion();
+    regionMode = q('[data-region]').value; autoRegion.reset(); regionEpoch++; faces = []; peopleCount = 0; bodyBoxes = []; registrationOverlay.clear(); clearReceptionDisplay(); reset(); showRegion();
     try { localStorage.setItem(REGION_KEY, regionMode); } catch { message('検知範囲はこの画面を開いている間だけ有効です。保存設定をご確認ください。'); }
   });
   function stopInstruction() { if (instructionAudio) { instructionAudio.pause(); instructionAudio.dispatchEvent(new Event('ended')); instructionAudio = null; } }
@@ -670,7 +687,7 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     if (busy || capturing || stopped || dialog.open || document.hidden) return;
     if (faces.length > 1 || peopleCount > 1) { await scanGroup(); return; }
     groupConfirmation.reset(); groupIdentities = [];
-    if (!singleFace()) { identity = null; candidate = ''; hits = 0; live.textContent = faces.length > 1 || peopleCount > 1 ? '複数人のため個人の識別を保留' : faces.length ? '顔を十分確認できたら名前を呼びます' : peopleCount ? '来訪を検知・顔を確認できるまで名前は呼びません' : '顔・配達の登録から識別を設定できます'; return; }
+    if (!singleFace()) { identity = null; candidate = ''; hits = 0; live.textContent = displayed.faces.length ? '顔を十分確認できたら名前を呼びます' : ''; return; }
     if (!db.people.length && !db.uniforms.length) { live.textContent = '未登録の来訪者'; return; }
     if (lastSampleFrame === facesAt) return;
     lastSampleFrame = facesAt;
@@ -716,7 +733,9 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
       }
       return own === regionEpoch ? result : [];
     },
-    diagnostics() { return `${faceQuality(faces, video.videoWidth, video.videoHeight).text}／顔${faces.length}・全身${peopleCount}／検出 ${detectionMs}ms`; },
+    get detectionFrame() { return detectionCanvases.frame; },
+    clearReceptionDisplay,
+    diagnostics() { return `${faceQuality(displayed.faces, video.videoWidth, video.videoHeight).text}／顔${displayed.faces.length}・全身${displayed.bodies.length}／検出 ${detectionMs}ms`; },
     get paused() { return dialog.open; },
     // Body detection must also keep seeing visitors outside the automatic focus area.
     get region() { return regionMode === 'auto' ? cameraRegion(video.videoWidth, video.videoHeight, 'full') : region(); },
@@ -726,11 +745,11 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
       if (count > 1) { identity = null; candidate = ''; hits = 0; if (regionMode === 'auto') { autoRegion.reset(); showRegion(); } }
     },
     canIdentify() { return singleFace() || groupFacesReady(); },
-    updateFaces(next) {
+    updateFaces(next, receptionDetections = { faces: next, bodies: bodyBoxes }) {
       if (!next.length && regionMode === 'auto') { autoRegion.reset(); showRegion(); }
       if (!faceQuality(next, video.videoWidth, video.videoHeight).usable) { identity = null; candidate = ''; hits = 0; }
       faces = next; facesAt = next[0]?.capturedAt || Date.now();
-      drawDetections();
+      drawDetections(receptionDetections);
     },
     currentAll() { return faces.length>1 || peopleCount>1 ? currentGroup() : !dialog.open && singleFace() && Date.now()-identityAt < frameLifetime(detectionMs) && identity?.source==='face' ? [identity] : []; },
     current() { return faces.length>1 || peopleCount>1 ? currentGroup()[0] || null : !dialog.open && singleFace() && Date.now() - identityAt < frameLifetime(detectionMs) ? identity : null; },
@@ -746,7 +765,7 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
       }
       return null;
     },
-    reset() { faces = []; facesAt = 0; peopleCount = 0; bodyBoxes = []; overlays.forEach(o=>o.clear()); detectionLegend.textContent = '検出枠：青＝顔／橙＝人の姿'; autoRegion.reset(); showRegion(); reset(); },
-    destroy() { stopped = true; clearInterval(timer); overlays.forEach(o=>o.destroy()); detectionLegend.remove(); reset(); },
+    reset() { faces = []; facesAt = 0; peopleCount = 0; bodyBoxes = []; registrationOverlay.clear(); clearReceptionDisplay(); autoRegion.reset(); showRegion(); reset(); },
+    destroy() { stopped = true; clearInterval(timer); receptionOverlay.destroy(); registrationOverlay.destroy(); details.remove(); reset(); },
   };
 }

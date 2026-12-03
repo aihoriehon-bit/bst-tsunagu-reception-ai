@@ -7,28 +7,16 @@ export function personBoxes(result, width, height) {
     && d.boundingBox.width >= width * .025 && d.boundingBox.height >= height * .12)
     .sort((a,b) => Math.max(...b.categories.filter(c=>c.categoryName==='person').map(c=>c.score)) - Math.max(...a.categories.filter(c=>c.categoryName==='person').map(c=>c.score)));
   const boxes = [];
-  for (const { boundingBox: a } of candidates) {
+  for (const { boundingBox: a, categories } of candidates) {
     const duplicate = boxes.some(b => {
       const overlap = Math.max(0, Math.min(a.originX+a.width,b.originX+b.width)-Math.max(a.originX,b.originX))
         * Math.max(0, Math.min(a.originY+a.height,b.originY+b.height)-Math.max(a.originY,b.originY));
       // Suppress only nearly coincident full-body boxes, not two adjacent people.
       return overlap / (a.width*a.height+b.width*b.height-overlap) > .75;
     });
-    if (!duplicate) boxes.push(a);
+    if (!duplicate) boxes.push({ ...a, score: Math.max(...categories.filter(c => c.categoryName === 'person').map(c => c.score)) });
   }
   return boxes;
-}
-export function createBodyConfirmation() {
-  let hits = 0, first = 0, last = 0;
-  return {
-    update(count, now = Date.now()) {
-      if (!count) { hits = 0; first = last = 0; return 0; }
-      if (!hits || now - last > 6000) { hits = 0; first = now; }
-      hits++; last = now;
-      return hits >= 3 && now - first >= 600 ? count : 0;
-    },
-    reset() { hits = 0; first = last = 0; },
-  };
 }
 export function createPersonDetector() {
   let detector = null, preparing = null, failedAt = 0, canvas = null, boxes = [];
@@ -48,15 +36,16 @@ export function createPersonDetector() {
       })().catch(() => { failedAt = Date.now(); }).finally(() => { preparing = null; });
       return preparing;
     },
-    detect(video, area = null) {
+    detect(source, area = null) {
       boxes = [];
       if (!detector) { void this.prepare(); return 0; }
-      if (video.readyState < 2 || !video.videoWidth || !video.videoHeight) return 0;
+      const width = source.videoWidth ?? source.width, height = source.videoHeight ?? source.height;
+      if (source.readyState < 2 || !width || !height) return 0;
       canvas ||= document.createElement('canvas');
-      area ||= { x: 0, y: 0, width: video.videoWidth, height: video.videoHeight };
+      area ||= { x: 0, y: 0, width, height };
       canvas.width = Math.min(960, area.width);
       canvas.height = Math.round(area.height / area.width * canvas.width);
-      canvas.getContext('2d').drawImage(video, area.x, area.y, area.width, area.height, 0, 0, canvas.width, canvas.height);
+      canvas.getContext('2d').drawImage(source, area.x, area.y, area.width, area.height, 0, 0, canvas.width, canvas.height);
       try {
         boxes = originalPersonBoxes(personBoxes(detector.detect(canvas), canvas.width, canvas.height), area, canvas.width, canvas.height);
         return boxes.length;
@@ -71,5 +60,5 @@ export function createPersonDetector() {
 export function originalPersonBoxes(boxes, area, width, height) {
   return boxes.map(b => ({ originX: area.x + b.originX * area.width / width,
     originY: area.y + b.originY * area.height / height,
-    width: b.width * area.width / width, height: b.height * area.height / height }));
+    width: b.width * area.width / width, height: b.height * area.height / height, score: b.score }));
 }

@@ -3,8 +3,9 @@ import { needsAudioGesture, primeSpeechPlayer } from './audio-access.mjs?v=20260
 import { createWorkerAvatar } from "../model/worker-avatar.js?v=20261006-memo-10";
 import { buildShadowFloor } from "../model/environment.js?v=20261005-idle-6";
 import { EXTRA_SPEECH } from "../../wide-desk/additional-speech.js?v=20260909-conversation-1";
-import { createVisitorRecognition } from "./visitor-recognition.js?v=20261202-greeting-kana-1";
-import { createPersonDetector, createBodyConfirmation } from "./person-presence.mjs?v=20260915-detection-box-1";
+import { createVisitorRecognition } from "./visitor-recognition.js?v=20261203-face-greeting-1";
+import { createPersonDetector } from "./person-presence.mjs?v=20261203-face-greeting-1";
+import { createArrivalPresence, createSceneSampler } from "./arrival-presence.mjs?v=20261203-face-greeting-1";
 import { CAMERA_CONSTRAINTS, createDetectionLoop } from "./face-detection.mjs?v=20260915-auto-region-1";
 import { receptionPlan } from "./guided-dialogue.mjs?v=20261202-reception-1";
 import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261202-greeting-kana-1";
@@ -18,7 +19,6 @@ const SEATED_Z = -0.08;
 // World-space cutoff inside the overlap of the desktop and front panel.
 // Keep it fixed while the seated character moves/turns, including crossfades.
 const DESK_BODY_CUTOFF_Y = 0.64;
-const FACE_CONFIRM_MS = 600;
 const FACE_LOST_MS = 5000;
 const TEST_VISITOR_MS = 180000; // 選択式の受付を最後まで試せるよう3分間。
 
@@ -196,10 +196,9 @@ let speakingMouthTimer = null;
 let cameraStream = null;
 let cameraDetectionLoop = null;
 const personDetector = createPersonDetector();
-const bodyConfirmation = createBodyConfirmation();
+const arrivalPresence = createArrivalPresence();
+const sampleScene = createSceneSampler();
 let sensorBehaviorTimer = null;
-let faceVisible = false;
-let faceFirstSeenAt = 0;
 let faceLastSeenAt = 0;
 let testVisitorUntil = 0;
 let pendingTestSpeechKey = null;
@@ -239,9 +238,8 @@ const visitorRecognition = createVisitorRecognition({
       testVisitorUntil = 0;
       resetSensorCharacter();
       if (mixer) playManualMotion(posture > 0.02 ? "sitDown" : "deskWork");
-    } else {
-      faceFirstSeenAt = Date.now();
     }
+    arrivalPresence.reset();
   },
   onDelivery: () => triggerVisitorTest("calling"),
 });
@@ -953,9 +951,8 @@ function stopCamera({ resetCharacter = true } = {}) {
   if (cameraStream) cameraStream.getTracks().forEach((track) => track.stop());
   cameraStream = null;
   cameraPreviewElement.srcObject = null;
-  faceVisible = false;
   visitorRecognition.reset();
-  bodyConfirmation.reset();
+  arrivalPresence.reset();
   testVisitorUntil = 0;
   cameraStatusElement.textContent = "カメラ停止中";
   cameraToggleElement.textContent = "カメラ開始";
@@ -970,16 +967,22 @@ function startDetectionLoop() {
   cameraDetectionLoop ??= createDetectionLoop({
     ready: () => Boolean(cameraStream && !document.hidden && cameraPreviewElement.readyState >= 2 && cameraPreviewElement.videoWidth),
     detect: async () => {
+      const capturedAt = Date.now();
+      const frameId = cameraPreviewElement.getVideoPlaybackQuality?.().totalVideoFrames || cameraPreviewElement.currentTime;
       void personDetector.prepare();
       let faces = [], faceError = false;
       try { faces = await visitorRecognition.detectFaces(); } catch { faceError = true; }
-      return { faces, people: personDetector.detect(cameraPreviewElement, visitorRecognition.region), bodyBoxes: personDetector.boxes, faceError };
+      // Compare both detectors on the very same camera image, even on slow PCs.
+      const source = faceError ? cameraPreviewElement : visitorRecognition.detectionFrame;
+      const people = personDetector.detect(source, visitorRecognition.region);
+      return { faces, people, bodyBoxes: personDetector.boxes, faceError, scene: sampleScene(source), capturedAt, frameId };
     },
-    update: ({ faces = [], people = 0, bodyBoxes = [], faceError = false } = {}) => {
+    update: ({ faces = [], people = 0, bodyBoxes = [], faceError = false, scene, capturedAt, frameId } = {}) => {
+      const confirmed = visitorRecognition.paused ? 0 : arrivalPresence.update({ faces, bodies: bodyBoxes, scene, capturedAt, frameId });
+      const display = confirmed ? arrivalPresence.detections : { faces: [], bodies: [] };
       visitorRecognition.updatePeople(people, bodyBoxes);
-      visitorRecognition.updateFaces(faces);
-      const confirmedPeople = bodyConfirmation.update(people);
-      updateFacePresence(Math.max(faces.length, confirmedPeople), faces.length === 0 && confirmedPeople > 0);
+      visitorRecognition.updateFaces(faces, display);
+      updateFacePresence(confirmed);
       cameraStatusElement.textContent = `カメラ動作中（${personDetector.status}）${faceError ? '／顔検出を再確認中' : visitorRecognition.diagnostics()}`;
     },
     onError: error => {
@@ -994,14 +997,10 @@ function stopDetectionLoop() {
   cameraDetectionLoop?.stop();
 }
 
-function updateFacePresence(faceCount, bodyOnly = false) {
+function updateFacePresence(faceCount) {
   const now = Date.now();
   const visible = faceCount > 0;
-  if (visible) {
-    if (!faceVisible) faceFirstSeenAt = now;
-    faceLastSeenAt = now;
-  }
-  faceVisible = visible;
+  if (visible) faceLastSeenAt = now;
   cameraViewElement.classList.toggle("is-detecting", visible || testVisitorUntil > now);
   cameraFaceMarkElement.hidden = !(visible || testVisitorUntil > now);
   visitorStatusElement.textContent = testVisitorUntil > now
@@ -1009,7 +1008,7 @@ function updateFacePresence(faceCount, bodyOnly = false) {
     : visible
     ? faceCount > 1
       ? `人物らしき反応が${faceCount}件（複数人の可能性）`
-      : bodyOnly ? "来訪を検知・顔を確認できたら名前を呼びます" : currentReceptionPlan?.role === "employee" ? "社員の方に対応中" : currentReceptionPlan?.role === "delivery" ? "配達の受付中" : "来訪者を検知しました"
+      : currentReceptionPlan?.role === "employee" ? "社員の方に対応中" : currentReceptionPlan?.role === "delivery" ? "配達の受付中" : "来訪者を検知しました"
     : sensorAttending
       ? "来客を確認中…"
       : "来客なし";
@@ -1026,6 +1025,12 @@ function updateSensorBehavior() {
   const now = Date.now();
   conversation.setPresence(isSensorVisitorPresent(now));
   conversation.setAudible(soundEnabled);
+  const cameraVisitorPresent = arrivalPresence.present(now);
+  // The camera can freeze or stop delivering frames while its stream is still open.
+  if (!cameraVisitorPresent && visitorRecognition.clearReceptionDisplay()) {
+    updateFacePresence(0);
+    if (cameraStream) cameraStatusElement.textContent = `カメラ動作中（${personDetector.status}）${visitorRecognition.diagnostics()}`;
+  }
   const testVisitorPresent = testVisitorUntil > now;
   if (testVisitorPresent) {
     faceLastSeenAt = now;
@@ -1034,24 +1039,21 @@ function updateSensorBehavior() {
   } else if (testVisitorUntil > 0) {
     testVisitorUntil = 0;
     pendingTestSpeechKey = null;
-    if (faceVisible && sensorAttending) {
+    if (cameraVisitorPresent && sensorAttending) {
       // Once a demo expires, resolve the real camera visitor afresh.
       beginSensorGreeting();
       return;
     }
-    if (!faceVisible) {
+    if (!cameraVisitorPresent) {
       cameraViewElement.classList.remove("is-detecting");
       cameraFaceMarkElement.hidden = true;
     }
   }
 
-  const visitorPresent = faceVisible || testVisitorPresent;
+  const visitorPresent = cameraVisitorPresent || testVisitorPresent;
   if (visitorPresent && !sensorAttending) {
-    const confirmed = testVisitorPresent || now - faceFirstSeenAt >= FACE_CONFIRM_MS;
-    if (confirmed) {
-      sensorAttending = true;
-      beginSensorGreeting();
-    }
+    sensorAttending = true;
+    beginSensorGreeting();
     return;
   }
 
@@ -1061,7 +1063,7 @@ function updateSensorBehavior() {
     return;
   }
   if (visitorPresent && sensorAttending && !currentReceptionPlan && !greetingPending && !speechBusy) { beginSensorGreeting(); return; }
-    if (visitorPresent && sensorAttending && currentReceptionPlan && !greetingPending && !speechBusy && !conversation.active && !document.hidden) conversation.beginReception(currentReceptionPlan.role, currentReceptionPlan.identity);
+  if (visitorPresent && sensorAttending && currentReceptionPlan && !greetingPending && !speechBusy && !conversation.active && !document.hidden) conversation.beginReception(currentReceptionPlan.role, currentReceptionPlan.identity);
   updateAutomaticSpeech(now);
 }
 
@@ -1133,7 +1135,7 @@ async function announceRecognizedName(person) {
 }
 
 async function beginSensorGreeting() {
-  if (!mixer) return;
+  if (!mixer || visitorRecognition.paused || !isSensorVisitorPresent()) return;
   conversation.close();
   cancelSpeechSequence(false);
   const ownSequence = ++sequenceId;
@@ -1154,8 +1156,16 @@ async function beginSensorGreeting() {
     setActiveButton("standUp");
     standing = waitFor(getMotionDurationMs("standUp") + 90, ownSequence);
   }
+  function visitorStillHere() {
+    if (sequenceId !== ownSequence || !sensorAttending || visitorRecognition.paused) return false;
+    if (isSensorVisitorPresent()) return true;
+    // A visitor may come back into view before the departure timeout.
+    greetingPending = false;
+    currentReceptionPlan = null;
+    return false;
+  }
   const [identity] = await Promise.all([identityPromise, standing]);
-  if (sequenceId !== ownSequence || !sensorAttending || !isSensorVisitorPresent() || visitorRecognition.paused) return;
+  if (!visitorStillHere()) return;
   currentReceptionPlan = receptionPlan(identity, timeSpeechKey(), testGreeting);
   if (currentReceptionPlan.identity) {
     let line;
@@ -1167,7 +1177,7 @@ async function beginSensorGreeting() {
         speechStatusElement.textContent = error.message;
       }
     }
-    if (sequenceId !== ownSequence || !sensorAttending || !isSensorVisitorPresent() || visitorRecognition.paused || conversation.active) return;
+    if (!visitorStillHere() || conversation.active) return;
     if (identity.id && !recognizedPersonPresent(identity)) {
       currentReceptionPlan = receptionPlan(null, timeSpeechKey());
       line = null;
@@ -1180,7 +1190,7 @@ async function beginSensorGreeting() {
     for (const person of companions) {
       let companionLine;
       try { companionLine = await nameLine(person); } catch { continue; }
-      if (sequenceId !== ownSequence || !sensorAttending || !isSensorVisitorPresent() || visitorRecognition.paused || conversation.active) return;
+      if (!visitorStillHere() || conversation.active) return;
       if (!recognizedPersonPresent(person)) continue;
       currentReceptionPlan.namedIds.push(person.id || person.name);
       if (!companionLine) continue;
@@ -1301,7 +1311,6 @@ function triggerVisitorTest(speechKey = null) {
   const now = Date.now();
   pendingTestSpeechKey = speechKey;
   testVisitorUntil = now + TEST_VISITOR_MS;
-  faceFirstSeenAt = now;
   faceLastSeenAt = now;
   visitorStatusElement.textContent = "来客テスト中";
   cameraViewElement.classList.add("is-detecting");
@@ -1311,7 +1320,7 @@ function triggerVisitorTest(speechKey = null) {
 }
 
 function isSensorVisitorPresent(now = Date.now()) {
-  return faceVisible || testVisitorUntil > now;
+  return arrivalPresence.present(now) || testVisitorUntil > now;
 }
 
 startSensorBehaviorLoop();
