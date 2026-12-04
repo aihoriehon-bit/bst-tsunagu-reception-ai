@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHandsfree } from '../../reception-leda/app/guided-handsfree.mjs';
-import { choicesFor, initialReceptionState, respond } from '../../reception-leda/app/guided-dialogue.mjs';
+import { choicesFor, initialReceptionState, respond, GUIDED_TEXTS, SHORT_GUIDE_TEXTS } from '../../reception-leda/app/guided-dialogue.mjs';
 import { selectGuideInterruption, selectSpeechAnswer, spokenNumber } from '../../reception-leda/app/guided-speech-input.mjs';
 import { conversationCue } from '../../reception-leda/app/conversation-cue.mjs';
 import { committedNameReading, registrationFromKana, registrationKanaFields, validateRegistrationKana, validateRegistrationName } from '../../reception-leda/app/registration-name.mjs';
@@ -86,7 +86,8 @@ test('a guide accepts only the active options and rejects ambiguity and self-rea
   const confirm = choicesFor({ step: 'confirm' });
   assert.equal(selectGuideInterruption(transcripts('はい。'), confirm), '1');
   assert.equal(selectGuideInterruption(transcripts('訂正。'), confirm), 'correction');
-  assert.equal(selectGuideInterruption(transcripts('合っています。'), confirm), null);
+  assert.equal(selectGuideInterruption(transcripts('合っています。'), confirm), '1');
+  assert.equal(selectGuideInterruption(transcripts('合っています。'), confirm, [GUIDED_TEXTS.guideCompanyCheck]), null);
 });
 
 test('a recognized response interrupts once; silence and unsupported echo cancellation stay guarded', async () => {
@@ -194,7 +195,7 @@ test('an explicit company name during the guide still requires confirmation and 
     assert.equal(respond('1番', check.state).state.step, 'visitorName');
     assert.equal(respond('2番', check.state).state.step, 'company');
   }
-  for (const speech of ['会社名だけをお話しください', '個人です。', '昨日株式会社に電話しました', 'はい', '1番', '株式会社です。']) {
+  for (const speech of ['会社名だけをお話しください', '昨日株式会社に電話しました', 'はい', '1番', '株式会社です。']) {
     assert.equal(selectGuideInterruption(transcripts(speech), info), null);
   }
   assert.equal(selectGuideInterruption(transcripts('株式会社青空', '株式会社大空'), info), '株式会社青空');
@@ -220,25 +221,25 @@ test('the company answer keeps its input through the final playback cue and filt
   }
   const listener = createHandsfree({
     Recognition, input, onStatus() {},
-    selectInterruption: values => selectGuideInterruption(values, info),
+    selectInterruption: (values, _started, guideTexts) => selectGuideInterruption(values, info, guideTexts),
     onText: (text, _alternatives, interruption) => answers.push([text, interruption]),
     schedule(fn) { timers.add(fn); return fn; }, unschedule(fn) { timers.delete(fn); },
   });
-  const during = { speaking: true, answerDuringGuide: true, companyGuide: true };
-  const after = { speaking: false, answerDuringGuide: false, companyGuide: false };
+  const during = { speaking: true, answerDuringGuide: true, guideText: GUIDED_TEXTS.guideCompany };
+  const after = { speaking: false, answerDuringGuide: false, guideText: '' };
   listener.update({ enabled: true, active: true, present: true, ...during });
   [...timers][0]();
   await Promise.resolve();
   const session = sessions[0];
   session.onspeechstart();
   listener.update(after);
-  listener.update({ ...during, continueQuestion: true });
+  listener.update({ ...during, guideText: 'どうぞ。', continueQuestion: true });
   assert.equal(session.aborted, undefined);
   assert.equal(sessions.length, 1);
   listener.update(after);
   session.heard('個人です。');
   assert.deepEqual(answers, []);
-  listener.update({ ...during, continueQuestion: true });
+  listener.update({ ...during, guideText: 'どうぞ。', continueQuestion: true });
   session.onspeechstart();
   listener.update(after);
   session.heard('会社名は青空商事です。');
@@ -339,4 +340,28 @@ test('a number alone can select an offered choice without a suffix or a second u
   const named=choicesFor({step:'visitorName'});
   assert.equal(selectGuideInterruption(transcripts('奈々'),named),'奈々');
   assert.equal(respond('奈々',{step:'visitorName'}).state.visitor,'ナナ');
+});
+
+test('individual visits, all confirmation replies, and navigation work during their shortened prompts', () => {
+  const company = choicesFor({ step: 'company' });
+  for (const speech of ['個人です。', '個人', '会社名なし', '会社なしです']) {
+    assert.equal(selectGuideInterruption(transcripts(speech), company), '個人です');
+  }
+  assert.equal(selectGuideInterruption(transcripts('個人です'), company, [GUIDED_TEXTS.guideCompany]), null);
+  for (const step of ['companyCheck', 'nameCheck', 'confirm']) {
+    const info = choicesFor({ step });
+    const guide = SHORT_GUIDE_TEXTS[info.key] || GUIDED_TEXTS[info.key];
+    for (const reply of ['はい', '合っています', '合ってます']) {
+      assert.equal(selectGuideInterruption(transcripts(reply), info, [guide]), '1');
+    }
+    assert.equal(selectGuideInterruption(transcripts(guide), info, [guide]), null);
+    assert.equal(selectGuideInterruption(transcripts('訂正'), info, [guide]), 'correction');
+  }
+  for (const info of [company, choicesFor({ step: 'visitorName' }), choicesFor({step:'confirm'})]) {
+    for (const [utterance, command] of [['0番','0'], ['9番','9'], ['もう一度','0'], ['戻る','9'], ['キャンセル','キャンセル']]) {
+      assert.equal(selectGuideInterruption(transcripts(utterance), info, [SHORT_GUIDE_TEXTS.guideRetry]), command);
+    }
+    assert.equal(selectGuideInterruption(transcripts(GUIDED_TEXTS.guideRetry), info, [GUIDED_TEXTS.guideRetry]), null);
+  }
+  assert.equal(selectGuideInterruption(transcripts('0番','9番'), choicesFor({step:'route'})), null);
 });

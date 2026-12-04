@@ -1,4 +1,4 @@
-import { choicesFor } from './guided-dialogue.mjs?v=20261202-reception-1';
+import { choicesFor } from './guided-dialogue.mjs?v=20261204-guide-answers-1';
 
 export function createChoicePanel({ onAnswer }) {
   const panel=document.createElement('section');
@@ -48,8 +48,9 @@ export function createChoicePanel({ onAnswer }) {
     setCue(cue){
       panel.dataset.turn=cue.mode;
       const info=choicesFor(state);
-      q('.guided-hint').textContent=state.nameReadingNeeded&&state.step==='visitorName'?'緑のマイクが出たら、お名前を一音ずつ区切ってお話しください。'
-        :cue.duringGuide?(info.voiceField?'案内の途中からお話しいただけます。':info.confirmation?'案内中でも、番号・「はい」・「訂正」で答えられます。':'「いち」「さん」のように、数字だけでも答えられます。')
+      const companyHelp = '会社名、または「個人です」とお話しください。';
+      q('.guided-hint').textContent=info.companyName && cue.mode==='listening'?companyHelp:state.nameReadingNeeded&&state.step==='visitorName'?'緑のマイクが出たら、お名前を一音ずつ区切ってお話しください。'
+        :cue.duringGuide?(info.voiceField?'案内の途中からお話しいただけます。':info.confirmation?'案内中でも、番号・「はい」・「合っています」・「訂正」で答えられます。':'「いち」「さん」のように、数字だけでも答えられます。')
         :cue.mode==='speaking'?'案内中です。音声は緑のマイクが出てからお答えください。'
         :cue.mode==='listening'?(choicesFor(state).voiceField?'会社名・お名前は声でお伝えください。':'数字だけ話すか、番号のボタンを押してください。')
         :choicesFor(state).voiceField?'会社名・お名前はマイクが必要です。マイクを許可・再接続してください。':'マイクの準備前でもボタンで選べます。';

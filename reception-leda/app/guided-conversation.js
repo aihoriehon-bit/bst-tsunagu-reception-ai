@@ -1,9 +1,9 @@
-import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS } from './guided-dialogue.mjs?v=20261202-reception-1';
-import { selectSpeechAnswer, selectGuideInterruption } from './guided-speech-input.mjs?v=20261202-reception-1';
-import { createChoicePanel } from './guided-panel.mjs?v=20261202-reception-1';
-import { createHandsfree } from './guided-handsfree.mjs?v=20261202-reception-1';
+import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS, SHORT_GUIDE_TEXTS } from './guided-dialogue.mjs?v=20261204-guide-answers-1';
+import { selectSpeechAnswer, selectGuideInterruption } from './guided-speech-input.mjs?v=20261204-guide-answers-1';
+import { createChoicePanel } from './guided-panel.mjs?v=20261204-guide-answers-1';
+import { createHandsfree } from './guided-handsfree.mjs?v=20261204-guide-answers-1';
 import { conversationCue } from './conversation-cue.mjs?v=20261202-reception-1';
-import { createReceptionCard } from './guided-card.mjs?v=20261202-reception-1';
+import { createReceptionCard } from './guided-card.mjs?v=20261204-guide-answers-1';
 import { attachPanelLayout } from './panel-layout.mjs?v=20260915-panel-size-1';
 import { createTurnIndicator } from './turn-indicator.mjs?v=20261202-reception-1';
 import { createMicLevel } from './mic-level.mjs?v=20260915-prepared-input-1';
@@ -22,7 +22,7 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
   const PREF = 'tsunagu-feedback-handsfree-enabled';
   let enabled = false, active = false, present = false, speaking = false, audible = true, state = {}, epoch = 0, micStatus = 'waiting';
   let issue = '';
-  let speechKey = '';
+  let speechKey = '', guideText = '';
   let recentInputAt = -Infinity;
   let voiceActivityAt = 0;
   let visitorSpeaking = false;
@@ -106,13 +106,16 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     while (log.children.length > 30) log.firstChild.remove();
     log.scrollTop = log.scrollHeight;
   }
+  const answerableIntros = new Set(['welcome', 'chatRecognizedGuest', 'chatRecognizedDelivery',
+    'chatRecognizedEmployee', 'guideGeneral', 'guideRetry', 'guideUnclear']);
+  const spokenLine = key => SHORT_GUIDE_TEXTS[key] ?? texts[key];
   const listener = createHandsfree({ Recognition, input: recognitionInput, onGuideVoice,
     onInterim(text) { choicePanel.setHeard(text,true); },
     onUnheard() { choicePanel.showUnheard(); },
-    selectInterruption(alternatives, recognizedSpeechStart) {
+    selectInterruption(alternatives, recognizedSpeechStart, guideSources) {
       // Require visitor-side mic activity as well as an explicit answer.
       if (!recognizedSpeechStart && performance.now() - recentInputAt > 2200) return null;
-      return selectGuideInterruption(alternatives, choicesFor(state));
+      return selectGuideInterruption(alternatives, choicesFor(state), guideSources);
     },
     onText(text,alternatives,interruption) {
       if (interruption) { submit(interruption,text,true); return; }
@@ -137,9 +140,10 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     confirmation.setEnabled(active && present && !completed && !document.hidden);
     choicePanel.setEnabled(active && present && !completed && !document.hidden, speaking);
     const info = choicesFor(state);
-    const answerDuringGuide = (info.options.length > 0 || info.voiceField) && (speechKey === info.key || speechKey === 'guideGoAhead');
+    const answerDuringGuide = Boolean(info.options.length || info.voiceField)
+      && (speechKey === info.key || speechKey === 'guideGoAhead' || answerableIntros.has(speechKey));
     listener.update({ enabled, active: active && !completed, present, speaking, answerDuringGuide,
-      continueQuestion: answerDuringGuide && speechKey === 'guideGoAhead', audible, visible: !document.hidden });
+      continueQuestion: answerDuringGuide, guideText, audible, visible: !document.hidden });
     q('[data-disable]').hidden = !enabled || !Recognition;
     q('[data-enable]').hidden = !Recognition || (enabled && !listener.blocked);
     q('[data-setup]').hidden = enabled;
@@ -161,7 +165,7 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     }
     state = result.state; renderReception(); sync();
     choicePanel.setHeard(voice?(nameDisplay||heard):'');
-    const own = ++epoch; append('つなぐ', [texts[result.prefix],texts[result.key]].filter(Boolean).join(''));
+    const own = ++epoch; append('つなぐ', [spokenLine(result.prefix),spokenLine(result.key)].filter(Boolean).join(''));
     const playReply = () => speakPrompt(result.key, () => {
       if (own !== epoch || !active) return;
       speaking = false; sync();
@@ -233,18 +237,18 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     beginReception(role, identity) { if (!active) { state = initialReceptionState(role, identity); log.replaceChildren(); renderReception(); } active = true; speaking = false; speechKey = ''; sync(); },
     setPresence(value) { if (present !== value) { present = value; sync(); } },
     setAudible(value) { audible = value; issue = ''; sync(); },
-    speechStarted(key) {
-      speaking = true; speechKey = key; issue = '';
+    speechStarted(key, text = '') {
+      speaking = true; speechKey = key; guideText = text; issue = '';
       if (key !== 'guideGoAhead') recentInputAt = -Infinity;
-      micStatus = 'preparing'; sync();
+      sync();
     },
     repeatPrompt() {
       if (!active || completed || !present || document.hidden || !audible) return;
       const own = epoch;
       const key = choicesFor(state).key;
-      speaking = true; sync(); append('つなぐ',texts[key]);
+      speaking = true; sync(); append('つなぐ',spokenLine(key));
       speakPrompt(key, () => { if (own === epoch) {speaking=false;sync();} }, () => {if (own === epoch) {speaking=false;sync();}}, () => own === epoch && active);
     },
-    speechFinished() { speaking = false; speechKey = ''; sync(); },
+    speechFinished() { speaking = false; speechKey = ''; guideText = ''; sync(); },
   };
 }

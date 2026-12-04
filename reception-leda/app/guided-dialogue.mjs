@@ -1,6 +1,6 @@
 import { receptionPlan as originalPlan } from './visitor-matching.mjs?v=20260915-group-names-1';
 import { DIRECTORY, departmentById, directoryPage, PAGE_SIZE } from './guided-directory.mjs?v=20260921-kiosk-1';
-import { spokenNumber, confirmationReply, spokenVisitorName } from './guided-speech-input.mjs?v=20261202-reception-1';
+import { spokenNumber, confirmationReply, spokenVisitorName } from './guided-speech-input.mjs?v=20261204-guide-answers-1';
 import { spokenNameReadings, registeredNameForReception } from './visitor-name-kana.mjs?v=20261202-reception-1';
 export { spokenNumber };
 const c=(label,value)=>({label,value:String(value)});
@@ -33,6 +33,15 @@ for(const d of DIRECTORY.departments)for(let page=0;page<Math.ceil(d.people.leng
   const options=pageOptions(d.people,page,p=>p.reading);
   GUIDED_TEXTS[`guideStaff_${d.id}_${page}`]=`${d.reading}の担当者を番号でお答えください。`+options.map(o=>`${o.value}番、${o.label}。`).join('')+'7番、この部署のどなたでも。';
 }
+// These excerpts use the existing Leda recordings. The on-screen choices
+// supply the answer examples so the mic cannot hear them in the playback.
+export const SHORT_GUIDE_TEXTS = {
+  guideCompany: 'まず、お越しになった方の会社名だけをお話しください。',
+  guideCompanyCheck: '画面の会社名で合っていますか？',
+  guideNameCheck: '画面のお名前で合っていますか？',
+  guideRetry: 'すみません、うまく聞き取れませんでした。',
+  guideUnclear: 'すみません、番号を一つに絞れませんでした。',
+};
 export function choicesFor(s){
   const o=(key,title,options,extra={})=>({key,title,options,...extra});
   switch(s.step){
@@ -44,7 +53,7 @@ export function choicesFor(s){
       const d=departmentById(s.departmentId);if(!d)return choicesFor({...s,step:'department',page:0});
       return o(`guideStaff_${d.id}_${s.page||0}`,`${d.name}の担当者をお選びください`,[...pageOptions(d.people,s.page||0,p=>p.name+sample),c('この部署のどなたでも',7)],{sample:DIRECTORY.sample});
     }
-    case 'company':return o('guideCompany','あなたの会社名をお話しください',[],{voiceField:true,companyName:true,guideText:GUIDED_TEXTS.guideCompany,fieldLabel:'聞き取った会社名'});
+    case 'company':return o('guideCompany','あなたの会社名をお話しください',[],{voiceField:true,companyName:true,guideText:SHORT_GUIDE_TEXTS.guideCompany,fieldLabel:'聞き取った会社名'});
     case 'companyCheck':return o('guideCompanyCheck','会社名は合っていますか？',[c('合っています',1),c('会社名を言い直す',2),c('個人での来訪',3)],{value:s.company,fieldLabel:'会社名',confirmation:true});
     case 'visitorName':return o('guideName',s.nameReadingNeeded?'お名前の読みをもう一度お話しください':'あなたのお名前をお話しください',[],{voiceField:true,guideText:GUIDED_TEXTS.guideName,fieldLabel:'聞き取ったお名前'});
     case 'nameReadingChoice':return o('guideGoAhead','お名前の読みをお選びください',[...s.nameReadingOptions.map((reading,index)=>c(reading,index+1)),c('お名前を言い直す',7)]);

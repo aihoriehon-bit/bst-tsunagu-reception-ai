@@ -1,4 +1,4 @@
-import {choicesFor} from './guided-dialogue.mjs?v=20261202-reception-1';
+import {choicesFor} from './guided-dialogue.mjs?v=20261204-guide-answers-1';
 export function createReceptionCard({onAnswer,onRestart}) {
   const panel=document.createElement('section');panel.className='guided-review';panel.hidden=true;
   panel.setAttribute('aria-label','受付内容の確認');panel.setAttribute('aria-live','polite');document.body.append(panel);
@@ -23,7 +23,7 @@ export function createReceptionCard({onAnswer,onRestart}) {
       panel.append(grid,el('p','番号でお答えください。ボタンでも選べます。','guided-review-hint'),actions,el('p','0 聞き直す　／　9 一つ前へ戻る　・　実際の電話や通知は行いません。','guided-review-note'));
     },
     setSpeaking(value,duringGuide){if(mode==='confirm')panel.querySelector('.guided-review-hint').textContent=duringGuide||!value
-      ? correcting?'訂正する項目の番号をお答えください。ボタンでも選べます。':'番号・「はい」・「訂正」でお答えください。ボタンでも選べます。'
+      ? correcting?'訂正する項目の番号をお答えください。ボタンでも選べます。':'番号・「はい」・「合っています」・「訂正」でお答えください。ボタンでも選べます。'
       :'案内中です。音声は緑のマイクが出てからお答えください。';},
     setEnabled(value){enabled=value;if(mode==='confirm')panel.querySelectorAll('button').forEach(b=>b.disabled=!value);},
     setRestartEnabled(value){const b=panel.querySelector('[data-restart]');if(b)b.disabled=!value;},

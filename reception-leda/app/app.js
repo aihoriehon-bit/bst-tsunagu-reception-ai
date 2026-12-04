@@ -7,9 +7,9 @@ import { createVisitorRecognition } from "./visitor-recognition.js?v=20261203-fa
 import { createPersonDetector } from "./person-presence.mjs?v=20261203-face-greeting-1";
 import { createArrivalPresence, createSceneSampler } from "./arrival-presence.mjs?v=20261203-face-greeting-1";
 import { CAMERA_CONSTRAINTS, createDetectionLoop } from "./face-detection.mjs?v=20260915-auto-region-1";
-import { receptionPlan } from "./guided-dialogue.mjs?v=20261202-reception-1";
+import { receptionPlan, SHORT_GUIDE_TEXTS } from "./guided-dialogue.mjs?v=20261204-guide-answers-1";
 import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261202-greeting-kana-1";
-import { createConversation, DIALOGUE_LINES } from "./guided-conversation.js?v=20261202-reception-1";
+import { createConversation, DIALOGUE_LINES } from "./guided-conversation.js?v=20261204-guide-answers-1";
 import { applyLedaSpeechLines, ledaAudioURL } from '../model/leda-voice-profile.mjs?v=20261021-leda-pitch-b-1';
 
 const MODEL_URL = "../blender/tsunagu-reception-actions-20260826.glb?v=20260831-pc-gaze-1";
@@ -113,6 +113,10 @@ for (const key of ["greetingMorning", "greetingDay", "greetingEvening"]) {
 }
 
 applyLedaSpeechLines(SPEECH_LINES);
+for (const [key, text] of Object.entries(SHORT_GUIDE_TEXTS)) {
+  const audio = new URL(`./guided-audio/${key}.wav`, import.meta.url).href;
+  SPEECH_LINES[key] = { ...SPEECH_LINES[key], text, audio };
+}
 
 function timeSpeechKey(hour = new Date().getHours()) {
   return hour >= 5 && hour < 11 ? "greetingMorningArrival"
@@ -409,7 +413,7 @@ async function speakLine(speechKey, button = null, { onFinish = null, onFailure 
   }
 
   cancelSpeechSequence(false);
-  conversation.speechStarted(speechKey);
+  conversation.speechStarted(speechKey, line.text);
   speechBusy = true;
   const ownRequest = speechRequestId;
   sequenceId += 1;
@@ -1211,7 +1215,7 @@ async function beginSensorGreeting() {
 function playReceptionGreeting(index) {
   const key = currentReceptionPlan?.greeting[index];
   if (!key) { greetingPending = false; conversation.beginReception(currentReceptionPlan?.role, currentReceptionPlan?.identity); return; }
-  if (!conversation.active && (key === 'guideRoute' || key === 'guideEmployee')) {
+  if (!conversation.active && !key.startsWith('registeredName')) {
     conversation.beginReception(currentReceptionPlan.role, currentReceptionPlan.identity);
   }
   const person = currentReceptionPlan.greetingPeople?.[key];

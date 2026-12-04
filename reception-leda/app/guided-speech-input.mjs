@@ -63,16 +63,34 @@ function compactUtterance(text) {
   return String(text).normalize('NFKC').replace(/[\s。、,.!?！？]/g, '');
 }
 
-function isCompanyAnswer(text, guideText) {
+function guideContains(text, guides) {
+  const phrase = compactUtterance(text);
+  return guides.some(guide => compactUtterance(guide).includes(phrase));
+}
+
+function guideQuotes(text, guides) {
+  const phrase = compactUtterance(text);
+  return guides.some(guide => guide.split(/[。、,.!?！？「」]/).some(part => compactUtterance(part) === phrase));
+}
+
+function isCompanyAnswer(text, guides) {
   const compact = compactUtterance(text);
   const name = compact.replace(/^(?:会社名は|会社は|勤務先は|所属は)/, '')
     .replace(/(?:と申します|でございます|です)$/, '');
   if (!name || compact.length > 80 || !/[\p{Letter}\p{Number}]/u.test(name)) return false;
-  // The guide quotes “個人です”. Even an isolated excerpt must not skip confirmation.
-  if (compactUtterance(guideText).includes(compact) || /^(?:どうぞ|はい|いいえ|個人|こじん|会社名なし|会社なし|株式会社|有限会社|合同会社)$/.test(name)) return false;
+  if (guideContains(compact, guides) || /^(?:どうぞ|はい|いいえ|株式会社|有限会社|合同会社)$/.test(name)) return false;
   if (/お話しください|お答えください|お越しの場合|しました$|してください$/.test(compact)) return false;
   if (/^(?:もう一度|もう一回|戻る|もどる|前に戻|最初から|やり直し|リセット|キャンセル|取り消し|ありがとう|わかりません|分かりません)/.test(compact)) return false;
   return spokenNumber(compact) === null;
+}
+
+function navigationAnswer(text) {
+  const command = compactUtterance(text);
+  const number = spokenNumber(command);
+  if (number === 0 || /^(?:もう一度|もう一回|聞き直し)(?:お願いします|してください)?$/.test(command)) return '0';
+  if (number === 9 || /^(?:戻る|もどる|前に戻る|一つ前に戻る|一つ前へ戻る)$/.test(command)) return '9';
+  if (/^(?:キャンセル|取り消し)(?:します|してください|お願いします)?$/.test(command)) return 'キャンセル';
+  return null;
 }
 
 export function spokenVisitorName(input) {
@@ -89,26 +107,35 @@ export function spokenVisitorName(input) {
   return name;
 }
 
-export function selectGuideInterruption(alternatives, info) {
+export function selectGuideInterruption(alternatives, info, guideTexts = []) {
+  const guides = guideTexts.length ? guideTexts : [info.guideText || ''];
+  const leadingText = alternatives[0]?.transcript?.trim();
+  if (!leadingText) return null;
   if (info.voiceField) {
     // Spelling alternatives are expected for proper nouns. The next screen
     // explicitly confirms the first transcription before storing it.
-    const text = alternatives[0]?.transcript?.trim();
-    if (!text) return null;
-    if (info.companyName) return isCompanyAnswer(text, info.guideText) ? text : null;
-    if (compactUtterance(info.guideText).includes(compactUtterance(text))) return null;
-    return spokenVisitorName(text) ? text : null;
+    const command = navigationAnswer(leadingText);
+    if (command) return guideQuotes(leadingText, guides) ? null : command;
+    if (info.companyName) {
+      if (/^(?:個人|こじん|会社名なし|会社なし)(?:です)?$/.test(compactUtterance(leadingText))) {
+        return guideQuotes(leadingText, guides) ? null : '個人です';
+      }
+      return isCompanyAnswer(leadingText, guides) ? leadingText : null;
+    }
+    if (guideContains(leadingText, guides)) return null;
+    return spokenVisitorName(leadingText) ? leadingText : null;
   }
-  const preferred = preferredSpokenChoice(alternatives[0]?.transcript || '', info);
+  const preferred = preferredSpokenChoice(leadingText, info);
   if (preferred !== null) return preferred;
   const allowed = new Set(info.options.map(option => option.value));
   const parse = ({ transcript }) => {
     const text = String(transcript).normalize('NFKC').trim();
-    // The guide itself says “合っています”. Reserve short early replies that
-    // it doesn't speak as a standalone answer.
+    const command = navigationAnswer(text);
+    if (command) return guideQuotes(text, guides) ? null : command;
     const confirmation = info.confirmation && confirmationReply(text);
-    if (confirmation === 'correction') return confirmation;
-    if (confirmation === '1' && /^はい[。、,.!?！？\s]*$/.test(text) && allowed.has('1')) return confirmation;
+    if (confirmation && !guideQuotes(text, guides)) {
+      if (confirmation === 'correction' || allowed.has('1')) return confirmation;
+    }
     const number = String(spokenNumber(text));
     return allowed.has(number) ? number : null;
   };

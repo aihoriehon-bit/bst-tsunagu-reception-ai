@@ -1,6 +1,6 @@
 export function createHandsfree({ Recognition, onText, onStatus, onInterim = () => {}, onUnheard = () => {}, onVoiceActivity = () => {}, onGuideVoice = () => {}, selectInterruption = () => null, input = null, schedule = setTimeout, unschedule = clearTimeout }) {
   let enabled = false, active = false, present = false, audible = true, visible = true, speaking = false;
-  let answerDuringGuide = false;
+  let answerDuringGuide = false, guideText = '';
   let current = null, restart = null, watchdog = null, token = 0, failures = 0, blocked = false;
   let voiceActive = false;
   let warm = Boolean(input), preparing = false, started = false, inputUnsupported = false;
@@ -41,7 +41,7 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
   function run(track, own) {
     const r = new Recognition(); current = r;
     preparedSession = Boolean(track);
-    let error = '', beganDuringGuide = false;
+    let error = '', beganDuringGuide = false, utteranceGuideText = '';
     started = false;
     r.lang = 'ja-JP'; r.continuous = Boolean(track); r.interimResults = true; r.maxAlternatives = 5;
     const valid = () => own === token && current === r && eligible();
@@ -56,6 +56,7 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
     r.onspeechstart = () => {
       if (!valid()) return;
       beganDuringGuide = interruptsGuide();
+      utteranceGuideText = beganDuringGuide ? guideText : '';
       if (beganDuringGuide) onGuideVoice(true);
       if (!speaking) voiceActivity(true);
     };
@@ -74,13 +75,15 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
         }));
         const text = alternatives[0]?.transcript || '';
         const needsInterruption = speaking || beganDuringGuide;
-        const interruption = needsInterruption ? selectInterruption(alternatives, beganDuringGuide) : null;
+        const guideSources = [utteranceGuideText, guideText].filter(Boolean);
+        const interruption = needsInterruption ? selectInterruption(alternatives, beganDuringGuide, guideSources) : null;
         if (!result.isFinal) {
           if (!needsInterruption || interruption) onInterim(text);
           continue;
         }
         const heardVoice = beganDuringGuide;
         beganDuringGuide = false;
+        utteranceGuideText = '';
         onGuideVoice(false);
         if (needsInterruption && !interruption) {
           if (heardVoice && alternatives.every(item => !item.transcript)) onUnheard();
@@ -136,8 +139,9 @@ export function createHandsfree({ Recognition, onText, onStatus, onInterim = () 
       const wasInterruptible = interruptsGuide();
       ({ enabled = enabled, active = active, present = present, audible = audible, visible = visible, speaking = speaking } = next);
       answerDuringGuide = next.answerDuringGuide ?? answerDuringGuide;
+      guideText = next.guideText ?? guideText;
       if (!eligible()) { stop(); if (!baseEligible()) input?.release(); return; }
-      // Keep the same protected track through the current question’s final どうぞ.
+      // Keep the protected input open from the lead-in through the question and final どうぞ.
       const keepAnswer = next.continueQuestion && interruptsGuide();
       if (warm && speaking && ((!wasSpeaking && !keepAnswer) || (wasInterruptible && !answerDuringGuide))) stop();
       const interruptible = interruptsGuide();
