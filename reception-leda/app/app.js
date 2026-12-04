@@ -3,9 +3,9 @@ import { needsAudioGesture, primeSpeechPlayer } from './audio-access.mjs?v=20260
 import { createWorkerAvatar } from "../model/worker-avatar.js?v=20261006-memo-10";
 import { buildShadowFloor } from "../model/environment.js?v=20261005-idle-6";
 import { EXTRA_SPEECH } from "../../wide-desk/additional-speech.js?v=20260909-conversation-1";
-import { createVisitorRecognition } from "./visitor-recognition.js?v=20261203-face-greeting-1";
-import { createPersonDetector } from "./person-presence.mjs?v=20261203-face-greeting-1";
-import { createArrivalPresence, createSceneSampler } from "./arrival-presence.mjs?v=20261203-face-greeting-1";
+import { createVisitorRecognition } from "./visitor-recognition.js?v=20261204-camera-motion-1";
+import { createPersonDetector } from "./person-presence.mjs?v=20261204-camera-motion-1";
+import { createArrivalPresence, createSceneSampler } from "./arrival-presence.mjs?v=20261204-camera-motion-1";
 import { CAMERA_CONSTRAINTS, createDetectionLoop } from "./face-detection.mjs?v=20260915-auto-region-1";
 import { receptionPlan, SHORT_GUIDE_TEXTS } from "./guided-dialogue.mjs?v=20261204-guide-answers-1";
 import { nameLine, cancelNameVoice, speakDeviceName } from "./name-voice.js?v=20261202-greeting-kana-1";
@@ -978,15 +978,17 @@ function startDetectionLoop() {
       try { faces = await visitorRecognition.detectFaces(); } catch { faceError = true; }
       // Compare both detectors on the very same camera image, even on slow PCs.
       const source = faceError ? cameraPreviewElement : visitorRecognition.detectionFrame;
-      const people = personDetector.detect(source, visitorRecognition.region);
-      return { faces, people, bodyBoxes: personDetector.boxes, faceError, scene: sampleScene(source), capturedAt, frameId };
+      personDetector.detect(source, visitorRecognition.region);
+      return { faces, bodyBoxes: personDetector.boxes, faceError, scene: sampleScene(source), capturedAt, frameId };
     },
-    update: ({ faces = [], people = 0, bodyBoxes = [], faceError = false, scene, capturedAt, frameId } = {}) => {
+    update: ({ faces = [], bodyBoxes = [], faceError = false, scene, capturedAt, frameId } = {}) => {
+      if (visitorRecognition.paused) arrivalPresence.reset();
       const confirmed = visitorRecognition.paused ? 0 : arrivalPresence.update({ faces, bodies: bodyBoxes, scene, capturedAt, frameId });
+      if (confirmed === null) return;
       const display = confirmed ? arrivalPresence.detections : { faces: [], bodies: [] };
-      visitorRecognition.updatePeople(people, bodyBoxes);
+      visitorRecognition.updatePeople(display.bodies.length, display.bodies);
       visitorRecognition.updateFaces(faces, display);
-      updateFacePresence(confirmed);
+      updateFacePresence(confirmed, Boolean(confirmed && !display.faces.length));
       cameraStatusElement.textContent = `カメラ動作中（${personDetector.status}）${faceError ? '／顔検出を再確認中' : visitorRecognition.diagnostics()}`;
     },
     onError: error => {
@@ -1001,7 +1003,7 @@ function stopDetectionLoop() {
   cameraDetectionLoop?.stop();
 }
 
-function updateFacePresence(faceCount) {
+function updateFacePresence(faceCount, bodyOnly = false) {
   const now = Date.now();
   const visible = faceCount > 0;
   if (visible) faceLastSeenAt = now;
@@ -1012,7 +1014,7 @@ function updateFacePresence(faceCount) {
     : visible
     ? faceCount > 1
       ? `人物らしき反応が${faceCount}件（複数人の可能性）`
-      : currentReceptionPlan?.role === "employee" ? "社員の方に対応中" : currentReceptionPlan?.role === "delivery" ? "配達の受付中" : "来訪者を検知しました"
+      : bodyOnly ? "姿を検知しました" : currentReceptionPlan?.role === "employee" ? "社員の方に対応中" : currentReceptionPlan?.role === "delivery" ? "配達の受付中" : "来訪者を検知しました"
     : sensorAttending
       ? "来客を確認中…"
       : "来客なし";
@@ -1031,7 +1033,7 @@ function updateSensorBehavior() {
   conversation.setAudible(soundEnabled);
   const cameraVisitorPresent = arrivalPresence.present(now);
   // The camera can freeze or stop delivering frames while its stream is still open.
-  if (!cameraVisitorPresent && visitorRecognition.clearReceptionDisplay()) {
+  if (!arrivalPresence.visible(now) && visitorRecognition.clearReceptionDisplay()) {
     updateFacePresence(0);
     if (cameraStream) cameraStatusElement.textContent = `カメラ動作中（${personDetector.status}）${visitorRecognition.diagnostics()}`;
   }
