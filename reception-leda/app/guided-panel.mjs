@@ -1,4 +1,5 @@
-import { choicesFor } from './guided-dialogue.mjs?v=20261204-guide-answers-1';
+import { retryMessage } from './conversation-cue.mjs?v=20261215-yon-1';
+import { choicesFor } from './guided-dialogue.mjs?v=20261215-yon-1';
 
 export function createChoicePanel({ onAnswer }) {
   const panel=document.createElement('section');
@@ -19,12 +20,8 @@ export function createChoicePanel({ onAnswer }) {
     get cueHost(){return panel.hidden?null:q('.guided-cue');},
     get hasText(){return false;},
     setHeard(text,interim=false){q('.guided-heard').textContent=text?`${interim?'聞き取り中':'直前の聞き取り'}：${String(text).slice(0,100)}`:'';},
-    showUnheard(){
-      const info = choicesFor(state);
-      const example = info.options[0]?.value;
-      q('.guided-heard').textContent = example
-        ? `聞き取れませんでした。「${example}です」のようにもう一度お話しください。`
-        : '聞き取れませんでした。もう一度、ゆっくりお話しください。';
+    showUnheard(reason){
+      q('.guided-heard').textContent = retryMessage(reason, choicesFor(state));
     },
     show(value) {
       state=value;
@@ -48,12 +45,19 @@ export function createChoicePanel({ onAnswer }) {
     setCue(cue){
       panel.dataset.turn=cue.mode;
       const info=choicesFor(state);
-      const companyHelp = '会社名、または「個人です」とお話しください。';
+      if (cue.mode === 'error') {
+        q('.guided-hint').textContent = info.voiceField ? '受付スタッフにお声がけください。' : '画面の番号を押して選べます。';
+        return;
+      }
+      const companyHelp = '「株式会社あおぞらです」のように社名まで、または「個人です」とお話しください。';
+      const numberHelp = info.options.some(item => item.value === '7')
+        ? '数字だけで答えられます。7番は「なな」とお話しください。'
+        : '「いち」「に」のように、数字だけでも答えられます。';
       q('.guided-hint').textContent=info.companyName && cue.mode==='listening'?companyHelp:state.nameReadingNeeded&&state.step==='visitorName'?'緑のマイクが出たら、お名前を一音ずつ区切ってお話しください。'
-        :cue.duringGuide?(info.voiceField?'案内の途中からお話しいただけます。':info.confirmation?'案内中でも、番号・「はい」・「合っています」・「訂正」で答えられます。':'「いち」「さん」のように、数字だけでも答えられます。')
+        :cue.duringGuide?(info.voiceField?'案内の途中からお話しいただけます。':info.confirmation?'案内中でも、番号・「はい」・「合っています」・「訂正」で答えられます。':numberHelp)
         :cue.mode==='speaking'?'案内中です。音声は緑のマイクが出てからお答えください。'
-        :cue.mode==='listening'?(choicesFor(state).voiceField?'会社名・お名前は声でお伝えください。':'数字だけ話すか、番号のボタンを押してください。')
-        :choicesFor(state).voiceField?'会社名・お名前はマイクが必要です。マイクを許可・再接続してください。':'マイクの準備前でもボタンで選べます。';
+        :cue.mode==='listening'?(choicesFor(state).voiceField?'会社名・お名前は声でお伝えください。':numberHelp)
+        :info.voiceField?(cue.mode==='preparing'?'「マイクON」の表示をお待ちください。':'会社名・お名前はマイクが必要です。マイクを許可してください。'):'マイクの準備前でもボタンで選べます。';
     },
     hide(){panel.hidden=true;enabled=false;signature='';},
   };

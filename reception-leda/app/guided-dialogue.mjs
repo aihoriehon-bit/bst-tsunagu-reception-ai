@@ -1,6 +1,6 @@
 import { receptionPlan as originalPlan } from './visitor-matching.mjs?v=20260915-group-names-1';
 import { DIRECTORY, departmentById, directoryPage, PAGE_SIZE } from './guided-directory.mjs?v=20260921-kiosk-1';
-import { spokenNumber, confirmationReply, spokenVisitorName } from './guided-speech-input.mjs?v=20261204-guide-answers-1';
+import { spokenNumber, menuTranscript, confirmationReply, spokenVisitorName, spokenCompany, restartReply } from './guided-speech-input.mjs?v=20261215-yon-1';
 import { spokenNameReadings, registeredNameForReception } from './visitor-name-kana.mjs?v=20261202-reception-1';
 export { spokenNumber };
 const c=(label,value)=>({label,value:String(value)});
@@ -89,23 +89,18 @@ export function recognizeLateVisitor(previous,identity){
 }
 export const recognizeLateGuest=recognizeLateVisitor;
 export const recognizeLateEmployee=()=>null;
-function spokenCompany(text){
-  if(!text||text.length>80||spokenNumber(text)!==null||/^(はい|いいえ|分かりません|わかりません|もう一度|ありがとう|音声認識に失敗|聞き取れ)/.test(text))return null;
-  let value=text.replace(/[。！!\s]+$/,'').replace(/(?:と申します|でございます|です)$/,'');
-  value=value.replace(/^(?:会社名は|会社は|勤務先は|所属は)[、,\s]*/,'').trim();
-  return value||null;
-}
 export function respond(input,previous={}){
   const text=String(input).normalize('NFKC').trim().slice(0,300);
   let s={...previous,step:previous.step||'route'};
-  const reply=choicesFor(s).confirmation?confirmationReply(text):null;
+  const info=choicesFor(s);
+  const reply=info.confirmation?confirmationReply(text):null;
   const correction=text==='correction'||reply==='correction';
-  const answer=(extra={})=>({state:s,key:choicesFor(s).key,...extra}),n=reply==='1'?1:spokenNumber(text);
+  const answer=(extra={})=>({state:s,key:choicesFor(s).key,...extra}),n=reply==='1'?1:spokenNumber(menuTranscript(text,info));
   if(n===0||/^(もう一度|もう一回|聞き直し|聞こえない)/.test(text))return answer();
   if(n===9||/^(戻る|もどる|前に戻)/.test(text)){
     const history=s.history||[];if(!history.length)return answer();s={...history.at(-1),history:history.slice(0,-1)};return answer();
   }
-  if(/^(最初から|やり直し|リセット)/.test(text))return {key:'guideRoute',state:initialReceptionState('guest',null)};
+  if(restartReply(text))return {key:'guideRoute',state:initialReceptionState('guest',null)};
   if(/^(キャンセル|取り消し)/.test(text))return {key:'chatCancel',state:{...s,step:'cancelled'}};
   const snapshot={...s};delete snapshot.history;
   const advance=result=>({...result,state:{...result.state,history:[...(previous.history||[]),snapshot].slice(-25)}});

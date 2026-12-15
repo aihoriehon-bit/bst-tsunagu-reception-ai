@@ -1,13 +1,13 @@
-import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS, SHORT_GUIDE_TEXTS } from './guided-dialogue.mjs?v=20261204-guide-answers-1';
-import { selectSpeechAnswer, selectGuideInterruption } from './guided-speech-input.mjs?v=20261204-guide-answers-1';
-import { createChoicePanel } from './guided-panel.mjs?v=20261204-guide-answers-1';
-import { createHandsfree } from './guided-handsfree.mjs?v=20261204-guide-answers-1';
-import { conversationCue } from './conversation-cue.mjs?v=20261202-reception-1';
-import { createReceptionCard } from './guided-card.mjs?v=20261204-guide-answers-1';
+import { respond, initialReceptionState, recognizeLateGuest, recognizeLateEmployee, choicesFor, GUIDED_TEXTS, SHORT_GUIDE_TEXTS } from './guided-dialogue.mjs?v=20261215-yon-1';
+import { menuTranscript, selectSpeechAnswer, selectGuideInterruption, guideNumberCandidate, inspectNumber, guideListEcho, createCompanyPrefix } from './guided-speech-input.mjs?v=20261215-yon-1';
+import { createChoicePanel } from './guided-panel.mjs?v=20261215-yon-1';
+import { createHandsfree } from './guided-handsfree.mjs?v=20261215-repeat-1';
+import { conversationCue } from './conversation-cue.mjs?v=20261215-yon-1';
+import { createReceptionCard } from './guided-card.mjs?v=20261215-yon-1';
 import { attachPanelLayout } from './panel-layout.mjs?v=20260915-panel-size-1';
 import { createTurnIndicator } from './turn-indicator.mjs?v=20261202-reception-1';
 import { createMicLevel } from './mic-level.mjs?v=20260915-prepared-input-1';
-import { supportsPreparedInput, createRecognitionInput } from './recognition-input.mjs?v=20261202-reception-1';
+import { supportsPreparedInput, createRecognitionInput } from './recognition-input.mjs?v=20261215-yon-1';
 const texts = await fetch(new URL('./dialogue-lines.json?v=20260915-delivery-addressee-1', import.meta.url)).then(r => {
   if (!r.ok) throw new Error('会話の台本を読み込めません');
   return r.json();
@@ -21,16 +21,17 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const PREF = 'tsunagu-feedback-handsfree-enabled';
   let enabled = false, active = false, present = false, speaking = false, audible = true, state = {}, epoch = 0, micStatus = 'waiting';
-  let issue = '';
+  let issue = '', microphonePermission = null;
   let speechKey = '', guideText = '';
   let recentInputAt = -Infinity;
   let voiceActivityAt = 0;
   let visitorSpeaking = false;
   let completed = false;
+  const companyPrefix = createCompanyPrefix();
   const choicePanel = createChoicePanel({ onAnswer: submit });
   const confirmation = createReceptionCard({ onAnswer: submit, onRestart: restartReception });
   const turnIndicator = createTurnIndicator();
-  const recognitionInput = supportsPreparedInput() ? createRecognitionInput() : null;
+  const recognitionInput = Recognition && supportsPreparedInput() ? createRecognitionInput() : null;
   const micLevel = createMicLevel({ onLevel(value) {
     turnIndicator.setLevel(value);
     if (speaking && micStatus === 'interruptible' && value > .20) recentInputAt = performance.now();
@@ -78,8 +79,14 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     summary.hidden = !summary.children.length;
     if (state.step === 'done') { const note = document.createElement('p'); note.textContent = '実際の電話・通知は送信していません。受付スタッフへお声がけください。'; summary.append(note); summary.hidden = false; }
   }
+  const needsMicrophonePermission = () => microphonePermission === "prompt" || microphonePermission === "denied";
+  const voiceEnabled = () => enabled && !needsMicrophonePermission();
+  function canAnswerGuide() {
+    const info = choicesFor(state);
+    return Boolean(info.options.length || info.voiceField)
+      && (speechKey === info.key || speechKey === "guideGoAhead" || answerableIntros.has(speechKey));
+  }
   function renderCue() {
-    confirmation.setSpeaking(speaking, speaking && micStatus === 'interruptible');
     if (completed) {
       turnIndicator.hide(); micLevel.setListening(false);
       q('.turn-cue').hidden = false;
@@ -87,7 +94,8 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
       panel.dataset.turn = 'waiting'; q('.turn-label').textContent = 'デモ終了';
       status.textContent = '受付デモが終了しました'; q('.turn-detail').textContent = issue || '「もう一度受付を試す」ボタンで、挨拶から再開できます。'; return;
     }
-    const cue = conversationCue({ speaking, enabled, supported: Boolean(Recognition), audible, active, present, visible: !document.hidden, micStatus, voiceLabel: choicesFor(state).voiceField ? (state.step === 'visitorName' ? 'お名前' : '会社名') : '', issue });
+    const cue = conversationCue({ speaking, enabled: voiceEnabled(), expectingAnswer: active && present && canAnswerGuide(), supported: Boolean(Recognition), audible, active, present, visible: !document.hidden, micStatus, voiceLabel: choicesFor(state).voiceField ? (state.step === 'visitorName' ? 'お名前' : '会社名') : '', issue });
+    confirmation.setSpeaking(speaking, cue.duringGuide, cue.mode === 'error');
     const visible = !document.hidden && (active && present || speaking);
     turnIndicator.show(cue, { visible, host: confirmation.cueHost || choicePanel.cueHost });
     choicePanel.setCue(cue);
@@ -110,17 +118,39 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     'chatRecognizedEmployee', 'guideGeneral', 'guideRetry', 'guideUnclear']);
   const spokenLine = key => SHORT_GUIDE_TEXTS[key] ?? texts[key];
   const listener = createHandsfree({ Recognition, input: recognitionInput, onGuideVoice,
-    onInterim(text) { choicePanel.setHeard(text,true); },
-    onUnheard() { choicePanel.showUnheard(); },
+    onInterim(text) {
+      if (state.step === 'confirm') {
+        // The numbered panel is hidden on review. Show a pending reply here
+        // while waiting for the final recognition alternatives.
+        const pending = Boolean(text) && !state.correcting
+          && selectSpeechAnswer([{transcript:text}],choicesFor(state)).text === '1';
+        confirmation.setPendingCompletion(pending);
+      } else choicePanel.setHeard(menuTranscript(text,choicesFor(state)),true);
+    },
+    onUnheard(reason) {
+      if (reason !== 'company-prefix') recentInputAt = -Infinity;
+      if (state.step === 'confirm') confirmation.showUnheard(reason);
+      else choicePanel.showUnheard(reason);
+    },
+    matchesGuide: guideListEcho,
+    companyPrefix: text => state.step === 'company' && companyPrefix.remember(text),
+    recentVoice: () => performance.now() - recentInputAt < 2200,
+    checkNumber(values, heardSeven) {
+      return inspectNumber(values, choicesFor(state), heardSeven);
+    },
     selectInterruption(alternatives, recognizedSpeechStart, guideSources) {
       // Require visitor-side mic activity as well as an explicit answer.
       if (!recognizedSpeechStart && performance.now() - recentInputAt > 2200) return null;
       return selectGuideInterruption(alternatives, choicesFor(state), guideSources);
     },
+    selectEarlyNumber(alternatives, guideSources) {
+      return guideNumberCandidate(alternatives, choicesFor(state), guideSources, Boolean(state.history?.length));
+    },
     onText(text,alternatives,interruption) {
-      if (interruption) { submit(interruption,text,true); return; }
-      const selected=selectSpeechAnswer(alternatives||[{transcript:text}],choicesFor(state));
-      submit(selected.text,selected.heard||text,true);
+      const info = choicesFor(state);
+      const selected = interruption ? {text:interruption,heard:menuTranscript(text,info)} : selectSpeechAnswer(alternatives,info);
+      const answer = state.step === 'company' ? companyPrefix.join(selected.text) : selected.text;
+      submit(answer,answer !== selected.text ? answer : selected.heard || text,true);
     },
     onVoiceActivity(value) { visitorSpeaking = value; voiceActivityAt = Date.now(); turnIndicator.setVoiceActivity(value); }, onStatus(code) {
     // This is a NEW listening turn, not the previous visitor's pending answer.
@@ -134,24 +164,30 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     }
   } });
   function sync() {
+    if (!present || !active || !voiceEnabled() || !audible || state.step !== 'company') companyPrefix.clear();
     const canRestart = completed && active && present && !document.hidden && available() && typeof onRestart === 'function';
     restartButton.hidden = !completed; restartButton.disabled = !canRestart;
     confirmation.setRestartEnabled(canRestart);
     confirmation.setEnabled(active && present && !completed && !document.hidden);
     choicePanel.setEnabled(active && present && !completed && !document.hidden, speaking);
-    const info = choicesFor(state);
-    const answerDuringGuide = Boolean(info.options.length || info.voiceField)
-      && (speechKey === info.key || speechKey === 'guideGoAhead' || answerableIntros.has(speechKey));
-    listener.update({ enabled, active: active && !completed, present, speaking, answerDuringGuide,
-      continueQuestion: answerDuringGuide, guideText, audible, visible: !document.hidden });
-    q('[data-disable]').hidden = !enabled || !Recognition;
-    q('[data-enable]').hidden = !Recognition || (enabled && !listener.blocked);
-    q('[data-setup]').hidden = enabled;
+    const answerDuringGuide = canAnswerGuide();
+    const {options} = choicesFor(state);
+    recognitionInput?.setReplyFocus(speaking && answerDuringGuide && options.some(o => o.value === '4'));
+    listener.update({ enabled: voiceEnabled(), active: active && !completed, present, speaking, answerDuringGuide,
+      continueQuestion: answerDuringGuide, question: state, guideText,
+      finalCue: speechKey === 'guideGoAhead',
+      numberList: speechKey === choicesFor(state).key && guideText.includes('1番'),
+      numbered: Boolean(state.step && options.length),
+      offersSeven: options.some(o => o.value === '7'), audible, visible: !document.hidden });
+    q('[data-setup]').hidden = voiceEnabled() || !Recognition;
+    q('[data-disable]').hidden = !voiceEnabled() || !Recognition;
+    q('[data-enable]').hidden = !Recognition || (voiceEnabled() && !listener.blocked);
     renderCue();
   }
   function submit(text,heard=text,voice=false) {
     text = String(text).trim().slice(0, 300);
     if ((!text && !voice) || !active || !present || completed || !available() || document.hidden) return;
+    companyPrefix.clear();
     voiceActivityAt = Date.now();
     issue = ''; speechKey = ''; speaking = true; sync(); onInterrupt();
     const result = respond(text, state);
@@ -186,6 +222,7 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     }, onFailure);
   }
   function close() {
+    companyPrefix.clear();
     active = false; epoch++; state = {}; speaking = false; speechKey = ''; completed = false; confirmation.clear(); choicePanel.hide(); issue = ''; listener.update({ active: false });
     log.replaceChildren(); choicePanel.setHeard(''); renderReception(); sync();
   }
@@ -208,7 +245,7 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
       const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
       stream.getTracks().forEach(track => track.stop());
       micLevel.permissionGranted();
-      enabled = true; issue = ''; micStatus = 'preparing';
+      enabled = true; microphonePermission = 'granted'; issue = ''; micStatus = 'preparing';
       try { localStorage.setItem(PREF, 'true'); } catch { /* This session still works. */ }
       listener.retry(); onEnableAudio(); sync();
     } catch { issue = 'マイクを許可できませんでした。ブラウザのマイク設定をご確認ください。'; renderCue(); }
@@ -222,6 +259,16 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
   document.addEventListener('visibilitychange', () => { if (document.hidden) { close(); onInterrupt(); } else sync(); });
   window.addEventListener('pagehide', close);
   sync();
+  // Chrome can forget a site permission while the page preference still says enabled.
+  navigator.permissions?.query({ name: 'microphone' }).then(permission => {
+    const refreshPermission = () => {
+      microphonePermission = permission.state;
+      if (microphonePermission === 'granted' && listener.blocked && micStatus === 'permission') listener.retry();
+      sync();
+    };
+    permission.addEventListener?.('change', refreshPermission);
+    refreshPermission();
+  }).catch(() => {});
   return {
     get active() { return active; },
     get canAnnounceName() { return !completed && !speaking && !visitorSpeaking && micStatus !== 'processing' && Date.now() - voiceActivityAt > 800; },
@@ -236,11 +283,19 @@ export function createConversation({ onSpeak, onInterrupt, onGuideVoice, onEnabl
     },
     beginReception(role, identity) { if (!active) { state = initialReceptionState(role, identity); log.replaceChildren(); renderReception(); } active = true; speaking = false; speechKey = ''; sync(); },
     setPresence(value) { if (present !== value) { present = value; sync(); } },
-    setAudible(value) { audible = value; issue = ''; sync(); },
+    setAudible(value) { if (audible !== value) { audible = value; issue = ''; sync(); } },
     speechStarted(key, text = '') {
       speaking = true; speechKey = key; guideText = text; issue = '';
       if (key !== 'guideGoAhead') recentInputAt = -Infinity;
       sync();
+    },
+    async waitForGuideMicrophone() {
+      const deadline = performance.now() + 1000;
+      while (recognitionInput && speaking && active && present && audible && !completed
+          && voiceEnabled() && !listener.blocked && !document.hidden && canAnswerGuide()
+          && micStatus !== 'interruptible' && performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 40));
+      }
     },
     repeatPrompt() {
       if (!active || completed || !present || document.hidden || !audible) return;

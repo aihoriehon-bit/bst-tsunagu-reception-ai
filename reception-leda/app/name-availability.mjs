@@ -2,6 +2,17 @@ import { recordedName, normalizeNameReading } from './name-library.mjs?v=2026102
 import { structuredParts } from './registration-name.mjs?v=20261021-leda-pitch-b-1';
 import { canJoinNames } from './full-name-audio.mjs?v=20261021-leda-pitch-b-1';
 
+import { deviceNameVoice, missingFemaleVoice } from './name-voice.js?v=20261215-name-voice-1';
+
+function deviceAvailability(label, full = false) {
+  const voice = deviceNameVoice();
+  if (!voice) return { state: 'missing', title: 'Leda未収録（名前を省いて挨拶します）', detail: missingFemaleVoice };
+  const detail = full
+    ? label + '。フルネームを「' + voice.name + '」で一度に読み上げます。'
+    : '「' + label + 'さん」を「' + voice.name + '」で読み上げます。';
+  return { state: 'missing', title: 'Leda未収録（端末の女性音声）', detail };
+}
+
 export function nameAvailability(person) {
   const parts = structuredParts(person);
   if (parts?.length === 2) {
@@ -12,7 +23,7 @@ export function nameAvailability(person) {
       state: 'recorded', title: 'フルネームをLeda音声で読み上げます',
       detail: labels + '。名字と名前をつなぎ、「さん」は最後に一度だけ付けて呼びかけます。試聴して発音をご確認ください。',
     };
-    return { state: 'missing', title: 'フルネームは端末音声で読み上げます', detail: labels + '。この組み合わせは、入力した読みがなをつなげて端末の日本語音声で一度に読み上げます。' };
+    return deviceAvailability(labels, true);
   }
   if (parts?.length === 1) return nameAvailability(parts[0]);
   const name = String(person?.name || '').trim();
@@ -20,14 +31,14 @@ export function nameAvailability(person) {
   if (!name && !reading) return { state: 'empty', title: '名字・名前の収録チェック', detail: '名前の読みが確定すると、録音の有無を確認できます。' };
   const found = recordedName({ name, reading });
   if (found?.voice === 'Gemini Leda') return { state: 'recorded', title: '収録済み（Leda音声）', detail: `「${found.reading}さん」はGeminiのLeda音声で試聴・呼びかけます。${found.listeningApproved ? '試聴確認済みです。' : '名前を試聴して発音をご確認ください。'}` };
-  if (found) return { state: 'missing', title: 'Leda未準備（端末音声）', detail: `「${found.reading}さん」は端末の日本語音声で試聴・呼びかけます。` };
+  if (found) return deviceAvailability(found.reading);
   const normalized = normalizeNameReading(reading || name);
   if (!normalized || !/^[ぁ-ゖー]+$/.test(normalized)) return {
     state: 'reading-needed', title: reading ? '読みがなを確認してください' : '読みがなを入力してください',
     detail: reading ? 'ひらがな・カタカナで、呼んでほしい読み方を入力してください。'
       : '漢字だけでは読みを確定できません。読みがなを入れると、収録済みか確認できます。',
   };
-  return { state: 'missing', title: 'Leda未準備（端末音声）', detail: `「${normalized}さん」は、入力した読みがなを名前全体として端末の日本語音声で読み上げます。` };
+  return deviceAvailability(normalized);
 }
 
 // Local dictionary lookup only: no registration, microphone, or network request.
@@ -45,6 +56,10 @@ export function bindNameAvailability({ nameInput, readingInput, panel, additiona
     field.addEventListener('compositionend', () => { composing.delete(field); refresh(); });
     field.addEventListener('input', event => { if (!event.isComposing) refresh(); });
   }
+  // Prime the local voice list before the first preview.
+  const synth = globalThis.speechSynthesis;
+  synth?.addEventListener?.('voiceschanged',refresh);
+  synth?.getVoices();
   refresh();
   return refresh;
 }

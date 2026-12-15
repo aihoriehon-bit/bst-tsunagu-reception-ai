@@ -85,23 +85,69 @@ export async function nameLine(person, { audition = false } = {}) {
     ? { text, audio, group: 'named' }
     : { text, spokenText, group: 'named' };
 }
+// The Web Speech voice list can be empty at first and has no standard
+// gender field. Only choose identifiable, on-device Japanese voices. Never
+// pass a visitor's name to a remote service or to an unspecified default.
+const femaleJapaneseVoices = [
+  /(?:\bkyoko\b|きょうこ|キョウコ).*(?:拡張|高品質|enhanced|premium)/i,
+  /\bkyoko\b|きょうこ|キョウコ/i,
+  /\b(?:haruka|ayumi|nanami|sakura|o-ren)\b|はるか|ハルカ|あゆみ|アユミ|ななみ|ナナミ/i,
+  /\b(?:flo|sandy|shelley|grandma|female)\b|女性/i,
+];
+export const missingFemaleVoice = '日本語の女性音声が見つかりません。端末に日本語の女性音声を追加してから、もう一度お試しください。';
+export function deviceNameVoice(synth = globalThis.speechSynthesis) {
+  const local = (synth?.getVoices() || []).filter(v => v.localService && /^ja(?:[-_]|$)/i.test(v.lang));
+  for (const pattern of femaleJapaneseVoices) {
+    const voice = local.find(v => pattern.test(v.name) || pattern.test(v.voiceURI));
+    if (voice) return voice;
+  }
+  return null;
+}
+
 let utterance = null, previewAudio = null, cancelPreview = null, previewRequest = 0;
+let cancelVoiceWait = null;
 export function cancelNameVoice() {
   previewRequest++;
+  cancelVoiceWait?.();
   cancelPreview?.(); cancelPreview = null;
   if (utterance) { utterance.onend = utterance.onerror = utterance.onstart = null; window.speechSynthesis?.cancel(); utterance = null; }
   if (previewAudio) { previewAudio.pause(); previewAudio = null; }
 }
 export function speakDeviceName(text, { onstart, onend, onerror } = {}) {
-  if (!window.speechSynthesis || !window.SpeechSynthesisUtterance) { onerror?.(); return; }
-  const u = new SpeechSynthesisUtterance(text); utterance = u;
-  u.lang = 'ja-JP'; u.rate = 0.95;
-  const voices = window.speechSynthesis.getVoices().filter(v => /^ja/i.test(v.lang));
-  u.voice = voices.find(v => v.localService) || voices[0] || null;
-  u.onstart = onstart;
-  u.onend = () => { if (utterance === u) utterance = null; onend?.(); };
-  u.onerror = () => { if (utterance === u) utterance = null; onerror?.(); };
-  window.speechSynthesis.speak(u);
+  cancelVoiceWait?.();
+  const synth = window.speechSynthesis;
+  if (!synth || !window.SpeechSynthesisUtterance) { onerror?.(new Error(missingFemaleVoice)); return; }
+  function play(voice) {
+    const u = new window.SpeechSynthesisUtterance(text);
+    utterance = u;
+    u.lang = 'ja-JP'; u.rate = 0.95; u.voice = voice;
+    u.onstart = onstart;
+    u.onend = () => { if (utterance === u) { utterance = null; onend?.(); } };
+    u.onerror = () => { if (utterance === u) { utterance = null; onerror?.(); } };
+    try { synth.speak(u); } catch { u.onerror(); }
+  }
+  const voice = deviceNameVoice(synth);
+  if (voice) return play(voice);
+
+  // Initial enumeration can arrive after the first click. Cancel this wait
+  // too when the dialog closes, the name changes or the visitor leaves.
+  const timer = setTimeout(() => check(true), 1200);
+  const changed = () => check(false);
+  const clear = () => {
+    clearTimeout(timer);
+    synth.removeEventListener?.('voiceschanged',changed);
+    cancelVoiceWait = null;
+  };
+  function check(expired) {
+    if (cancelVoiceWait !== clear) return;
+    const selected = deviceNameVoice(synth);
+    if (!selected && !expired) return;
+    clear();
+    if (selected) play(selected);
+    else onerror?.(new Error(missingFemaleVoice));
+  }
+  cancelVoiceWait = clear;
+  synth.addEventListener?.('voiceschanged',changed);
 }
 export async function previewName(person) {
   cancelNameVoice();
@@ -111,11 +157,16 @@ export async function previewName(person) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { reject(new Error('音声の再生を完了できませんでした。')); cancelNameVoice(); }, 18000);
     cancelPreview = () => { clearTimeout(timer); resolve(false); };
-    const finish = failed => { if (own !== previewRequest) return; clearTimeout(timer); cancelPreview = null; failed ? reject(new Error('音声を再生できません。')) : resolve(true); };
+    const finish = (failed, error) => {
+      if (own !== previewRequest) return;
+      clearTimeout(timer); cancelPreview = null;
+      if (failed) reject(error || new Error('音声を再生できません。'));
+      else resolve(true);
+    };
     if (line.audio) {
       const audio = new Audio(line.audio); previewAudio = audio;
       audio.onended = () => finish(false); audio.onerror = () => finish(true);
       audio.play().catch(() => finish(true));
-    } else speakDeviceName(line.spokenText, { onend: () => finish(false), onerror: () => finish(true) });
+    } else speakDeviceName(line.spokenText, { onend: () => finish(false), onerror: error => finish(true,error) });
   });
 }

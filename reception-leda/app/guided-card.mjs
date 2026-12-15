@@ -1,10 +1,11 @@
-import {choicesFor} from './guided-dialogue.mjs?v=20261204-guide-answers-1';
+import { retryMessage } from './conversation-cue.mjs?v=20261215-yon-1';
+import {choicesFor} from './guided-dialogue.mjs?v=20261215-yon-1';
 export function createReceptionCard({onAnswer,onRestart}) {
   const panel=document.createElement('section');panel.className='guided-review';panel.hidden=true;
   panel.setAttribute('aria-label','受付内容の確認');panel.setAttribute('aria-live','polite');document.body.append(panel);
-  let mode='',enabled=false,timer,hideTimer,correcting=false;
+  let mode='',enabled=false,timer,hideTimer,correcting=false,unheard=false,previousHint=null;
   const el=(tag,value,cls)=>{const n=document.createElement(tag);n.textContent=value;if(cls)n.className=cls;return n;};
-  function clear(){clearTimeout(timer);clearTimeout(hideTimer);mode='';panel.hidden=true;panel.classList.remove('is-fading');panel.replaceChildren();}
+  function clear(){clearTimeout(timer);clearTimeout(hideTimer);mode='';unheard=false;previousHint=null;panel.hidden=true;panel.classList.remove('is-fading');panel.replaceChildren();}
   function button(label,answer,host){const b=el('button',label);b.type='button';b.disabled=!enabled;b.dataset.answer=answer;b.onclick=()=>{if(enabled&&mode==='confirm')onAnswer(answer);};host.append(b);}
   return {
     get cueHost(){return mode==='confirm'?panel.querySelector('.guided-review-cue'):null;},
@@ -22,7 +23,27 @@ export function createReceptionCard({onAnswer,onRestart}) {
       choicesFor(state).options.forEach(o=>button(o.value+' '+o.label,o.value,actions));
       panel.append(grid,el('p','番号でお答えください。ボタンでも選べます。','guided-review-hint'),actions,el('p','0 聞き直す　／　9 一つ前へ戻る　・　実際の電話や通知は行いません。','guided-review-note'));
     },
-    setSpeaking(value,duringGuide){if(mode==='confirm')panel.querySelector('.guided-review-hint').textContent=duringGuide||!value
+    setPendingCompletion(pending){
+      if(mode!=='confirm'||correcting)return;
+      const hint=panel.querySelector('.guided-review-hint');
+      if(pending && previousHint===null){
+        previousHint=hint.textContent;
+        hint.textContent='音声を確認中です。そのままお待ちください。';
+      }else if(!pending && previousHint!==null){
+        hint.textContent=previousHint;
+        previousHint=null;
+      }
+    },
+    showUnheard(reason){
+      if(mode!=='confirm')return;
+      previousHint=null;unheard=true;
+      panel.querySelector('.guided-review-hint').textContent=retryMessage(reason, {confirmation:true});
+    },
+    setSpeaking(value,duringGuide,micError){
+      if(mode!=='confirm')return;
+      const hint=panel.querySelector('.guided-review-hint');
+      if(micError){previousHint=null;unheard=false;hint.textContent='画面の番号を押して選べます。';return;}
+      if(!unheard && previousHint===null)hint.textContent=duringGuide||!value
       ? correcting?'訂正する項目の番号をお答えください。ボタンでも選べます。':'番号・「はい」・「合っています」・「訂正」でお答えください。ボタンでも選べます。'
       :'案内中です。音声は緑のマイクが出てからお答えください。';},
     setEnabled(value){enabled=value;if(mode==='confirm')panel.querySelectorAll('button').forEach(b=>b.disabled=!value);},

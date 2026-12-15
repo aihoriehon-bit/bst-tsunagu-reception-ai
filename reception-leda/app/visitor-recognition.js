@@ -1,7 +1,7 @@
 import { ROLES, validVector, matchFace, clothingSignature, matchClothing } from './visitor-matching.mjs?v=20260915-group-names-1';
-import { previewName, cancelNameVoice } from './name-voice.js?v=20261202-greeting-kana-1';
+import { previewName, cancelNameVoice } from './name-voice.js?v=20261215-name-voice-1';
 import { nameApprovalToken, isNameApproved, createNameAudition, shouldCallName, hasNameReading } from './name-confirmation.mjs?v=20261021-leda-pitch-b-1';
-import { bindNameAvailability } from './name-availability.mjs?v=20261202-reception-1';
+import { bindNameAvailability } from './name-availability.mjs?v=20261215-name-voice-1';
 import { committedNameReading, katakanaForEditing, registrationFromKana, registrationKanaFields, registrationKatakana, restoreRegistrationName, validateRegistrationKana, validateRegistrationName } from './registration-name.mjs?v=20261202-reception-1';
 import { detectFaces, faceQuality, FACE_DETECTION_OPTIONS, FACE_DESCRIPTOR_OPTIONS } from './face-detection.mjs?v=20260915-auto-region-1';
 
@@ -95,7 +95,7 @@ export function createVisitorRecognition({ video, panel, onRegistrationChange, o
     </details><details><summary>音声・写真・登録についての詳しい説明</summary>
     <p class="identity-note"><a href="${new URL('../../wide-desk-preview/name-bank-sources.html', import.meta.url).href}" target="_blank" rel="noopener">名前辞書の出典</a></p>
     <p class="identity-note">登録中は自動の挨拶を休止します。写真・映像は保存・送信しません。画面に映った顔と実際の人を完全に区別する機能ではありません。</p>
-    <p class="identity-note">顔で本人と照合できたら、社員・お客様・配達のどの区分でも登録名で呼びます。準備できた名前はGeminiのLeda、未準備の名前とフルネームは端末の日本語音声を使用します。Ledaは最終試聴確認中のものも含むため、名前を試聴して発音をご確認ください。</p>
+    <p class="identity-note">顔で本人と照合できたら、社員・お客様・配達のどの区分でも登録名で呼びます。収録済みの名前はLedaで、未収録の名前は端末の日本語の女性音声で呼びます。「名前を試聴」で発音をご確認ください。</p>
     <p class="identity-note">制服は胸からお腹まで写してください。色が似た服でも反応するため「配達の可能性」として扱います。判断できない場合はカメラ欄の「配達受付」を使えます。</p>
     <p class="identity-note">同じ方の顔サンプルを追加するときは、登録一覧の「離れた顔を追加」を選んでから撮影します。普段使う距離・明るさでも追加してください。この改善確認版の変更は元ページの登録には反映されません。初回は元ページの登録を読み込みます。</p>
     </details></div>`;
